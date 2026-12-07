@@ -1,47 +1,59 @@
-// AI 面板：对话 / 摘要 / 翻译 / 概念抽取。全部流式输出；结果写入 SQLite。
+// AI 面板：对话 / 摘要 / 翻译 / 概念抽取 / 笔记。全部流式输出；结果写入 SQLite。
 import { useEffect, useRef, useState } from 'react'
 import { streamChat, detectMode, DEFAULT_MODEL } from '../ai/client'
 import { askPrompt, summaryPrompt, translatePrompt, extractPrompt } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
 import { addAnchor, saveQA, saveExtraction, logOp } from '../store/db'
-import type { SelectionInfo, Source } from '../types'
+import type { AnnotationRecord, SelectionInfo, Source } from '../types'
 
-type Tab = 'ask' | 'summary' | 'translate' | 'graph'
+type Tab = 'ask' | 'summary' | 'translate' | 'graph' | 'notes'
 
 interface Props {
   source: Source | null
   sel: SelectionInfo | null
   pending?: { action: Tab; nonce: number } | null
+  annotations: AnnotationRecord[]
+  activeAnnotationId: string | null
+  noteDraft: SelectionInfo | null
+  onSaveNote: (text: string) => void
+  onUpdateNote: (id: string, text: string) => void
+  onDeleteAnnotation: (id: string) => void
+  onGoToAnnotation: (a: AnnotationRecord) => void
 }
 
-interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; graph?: ConceptGraph }
+interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph }
 
-export default function AiPanel({ source, sel, pending }: Props) {
+export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation }: Props) {
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [apiKey, setApiKey] = useState(localStorage.getItem('ks.ai.key') ?? '')
   const [model] = useState(DEFAULT_MODEL)
   const [runs, setRuns] = useState<Run[]>([])
   const [input, setInput] = useState('')
+  const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
-  useEffect(() => { bodyRef.current?.scrollTo(0, bodyRef.current.scrollHeight) }, [runs])
+  useEffect(() => { bodyRef.current?.scrollTo(0, bodyRef.current.scrollHeight) }, [runs, noteDraft])
   useEffect(() => { window.__aiMode = mode }, [mode])
+  useEffect(() => { if (noteDraft) setDraft('') }, [noteDraft])
 
-  // 来自选中菜单的动作：提问 / 摘要 / 翻译 / 概念抽取
+  const pushHint = (text: string, t: Tab = tab) => setRuns(r => [...r, { tab: t, text: '', done: true, hint: text }])
+
+  // 来自选中菜单的动作
   const lastNonce = useRef(0)
   useEffect(() => {
     if (!pending || pending.nonce === lastNonce.current) return
     lastNonce.current = pending.nonce
     setTab(pending.action)
+    if (pending.action === 'notes') return // 笔记：由 App 设置 noteDraft，面板显示编辑器
     const q = pending.action === 'ask' ? '请解释这段文字的核心意思，并指出它在理论上可能牵涉的概念。' : undefined
     run(pending.action, q) // eslint-disable-line react-hooks/exhaustive-deps
   }, [pending])
 
   const run = async (t: Tab, question?: string) => {
-    if (!sel && t !== 'ask') return
+    if (t !== 'ask' && !sel) { pushHint('请先在正文中选中一段文字，再使用这个功能。'); return }
     const text = sel?.text ?? ''
     const messages = t === 'ask' ? askPrompt({ selectedText: text }, question ?? input)
       : t === 'summary' ? summaryPrompt({ selectedText: text })
@@ -74,36 +86,62 @@ export default function AiPanel({ source, sel, pending }: Props) {
     } finally { setBusy(false) }
   }
 
-  const onTab = (t: Tab) => { setTab(t) }
+  const onTab = (t: Tab) => {
+    setTab(t)
+    if (t !== 'ask' && t !== 'notes' && !sel && !busy) pushHint('请先在正文中选中一段文字，再使用这个功能。', t)
+  }
+
+  const visibleRuns = runs.filter(r => r.tab === tab)
 
   return (
     <aside className="panel">
       <div className="ptabs" id="ptabs">
-        {(['ask', 'summary', 'translate', 'graph'] as Tab[]).map(t => (
+        {(['ask', 'summary', 'translate', 'graph', 'notes'] as Tab[]).map(t => (
           <button key={t} data-tab={t} className={tab === t ? 'on' : ''} onClick={() => onTab(t)}>
-            {{ ask: '对话', summary: '摘要', translate: '翻译', graph: '概念抽取' }[t]}
+            {{ ask: '对话', summary: '摘要', translate: '翻译', graph: '概念', notes: `笔记${annotations.length ? ' ' + annotations.length : ''}` }[t]}
           </button>
         ))}
       </div>
       <div className="pscope">
-        <span className={'mode ' + mode} title="模拟模式不调用任何外部服务">● {mode === 'mock' ? '模拟模式' : 'DeepSeek 直连'}</span>
+        <span className={'mode ' + mode} title="模拟模式不调用任何外部服务">● {mode === 'mock' ? '模拟模式' : 'DeepSeek'}</span>
         {mode === 'live' && <input className="key" type="password" placeholder="DeepSeek API 密钥" value={apiKey}
           onChange={e => { setApiKey(e.target.value); localStorage.setItem('ks.ai.key', e.target.value) }} />}
-        <button className="tiny" onClick={() => { const m = mode === 'mock' ? 'live' : 'mock'; setMode(m); localStorage.setItem('ks.ai.mode', m) }}>切换为{mode === 'mock' ? '直连' : '模拟'}</button>
+        <button className="tiny" onClick={() => { const m = mode === 'mock' ? 'live' : 'mock'; setMode(m); localStorage.setItem('ks.ai.mode', m) }}>切换为{mode === 'mock' ? '真实调用' : '模拟'}</button>
       </div>
       <div className="pbody" ref={bodyRef} id="pbody">
-        {!sel && <div className="hint">在正文中选中一段文字，点击弹出的菜单；也可以直接在下方提问。</div>}
-        {sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
-        {runs.map((r, i) => (
+        {tab !== 'notes' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}
+        {tab !== 'notes' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
+        {tab === 'notes' && (
+          <div className="notes" id="notesTab">
+            {noteDraft && (
+              <div className="noteDraft" id="noteDraft">
+                <div className="selbox">为这段文字写笔记：「{noteDraft.text.slice(0, 50)}{noteDraft.text.length > 50 ? '…' : ''}」</div>
+                <textarea id="noteDraftInput" placeholder="写下你的想法…" value={draft} onChange={e => setDraft(e.target.value)} rows={4} />
+                <button id="noteDraftSave" className="primary" disabled={!draft.trim()} onClick={() => onSaveNote(draft.trim())}>保存笔记</button>
+              </div>
+            )}
+            {!noteDraft && <div className="hint">选中正文 → 菜单里点「笔记」。下面是本书已有的高亮、下划线与笔记，点击可定位。</div>}
+            {annotations.length === 0 && <div className="muted">本书还没有标注</div>}
+            {annotations.map(a => (
+              <div key={a.id} className={'anno' + (a.id === activeAnnotationId ? ' on' : '')} data-anno={a.id}>
+                <div className="annoHead"><span className={'badge ' + a.style}>{a.style === 'underline' ? '下划线' : '高亮'}</span><span className="excerpt" onClick={() => onGoToAnnotation(a)}>{a.text_excerpt.slice(0, 50)}{a.text_excerpt.length > 50 ? '…' : ''}</span></div>
+                <textarea className="annoNote" rows={2} placeholder="添加备注…" defaultValue={a.note} onBlur={e => { if (e.target.value !== (a.note ?? '')) onUpdateNote(a.id, e.target.value) }} />
+                <div className="annoOps"><button className="tiny" onClick={() => onGoToAnnotation(a)}>定位</button><button className="tiny danger" data-del={a.id} onClick={() => onDeleteAnnotation(a.id)}>删除</button></div>
+              </div>
+            ))}
+          </div>
+        )}
+        {visibleRuns.map((r, i) => (
           <div className="run" key={i} data-run={r.tab}>
+            {r.hint && <div className="hintbox">{r.hint}</div>}
             {r.question && <div className="q">{r.question}</div>}
             {r.graph ? (
               <div className="graph-list">
                 <div className="center">中心概念：{r.graph.center}</div>
                 <ul>{r.graph.concepts.map((c, j) => <li key={j}><b>{c.name}</b><span className="rel">{c.relation}</span><span className="yr">{c.year}</span><span className="src">{c.origin}</span></li>)}</ul>
-                <div className="ok">✓ 结构化校验通过，{r.graph.concepts.length} 个概念已写入 SQLite</div>
+                <div className="ok">✓ 结构化校验通过，{r.graph.concepts.length} 个概念已记录</div>
               </div>
-            ) : <pre className="txt">{r.text}{!r.done && <span className="caret">▍</span>}</pre>}
+            ) : (r.text || !r.done) ? <pre className="txt">{r.text}{!r.done && <span className="caret">▍</span>}</pre> : null}
             {r.error && <div className="err">{r.error}</div>}
           </div>
         ))}

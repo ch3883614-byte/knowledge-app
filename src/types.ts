@@ -46,4 +46,31 @@ export interface SelectionInfo {
   menuY: number
 }
 
+export interface AnnotationRecord {
+  id: string
+  source_id: string
+  cfi: string
+  style: 'highlight' | 'underline'
+  color: string
+  text_excerpt: string
+  note: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ReaderApi {
+  goTo: (href: string) => Promise<void>
+  setFontSize: (px: number) => void
+  setFlow: (flow: 'scrolled' | 'paginated') => void
+  goLeft: () => void
+  goRight: () => void
+  toc: Array<{ label: string; href: string; depth: number }>
+  addAnnotation: (a: AnnotationRecord) => void
+  deleteAnnotation: (cfi: string) => void
+  lastCfi: () => string
+  setPdfScale?: (s: number) => void
+}
+
+export interface LocationInfo { cfi: string; fraction: number; label: string }
+
 export type AiMode = 'mock' | 'live'

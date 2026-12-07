@@ -1,5 +1,6 @@
 // foliate-js 为纯 JS、无类型声明
 declare module 'foliate-js/view.js'
+declare module 'foliate-js/overlayer.js'
 declare module 'sql.js/dist/sql-wasm.wasm?url' {
   const url: string
   export default url

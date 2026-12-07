@@ -39,3 +39,14 @@ CREATE TABLE IF NOT EXISTS ai_ops (
   ms INTEGER,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS annotations (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES sources(id),
+  cfi TEXT NOT NULL,
+  style TEXT NOT NULL,          -- highlight | underline
+  color TEXT,
+  text_excerpt TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

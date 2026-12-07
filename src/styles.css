@@ -64,3 +64,26 @@ foliate-view{display:block;height:100%}
 .pdfPage canvas{display:block}
 .pdfPage .textLayer{position:absolute;inset:0}
 .pdfPage .textLayer span{color:transparent;cursor:text}
+/* 阅读器工具条 */
+.rtoolbar{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);background:#fff;flex:none}
+.rtoolbar .toc{max-width:260px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12px;background:#fff}
+.rtoolbar .tb{border:1px solid var(--line);background:#fff;border-radius:6px;padding:3px 9px;font-size:13px;min-width:30px}
+.rtoolbar .tb:hover{background:var(--bg2)}
+.rtoolbar .fsize{font-size:12px;color:var(--sub);min-width:40px;text-align:center}
+.rtoolbar .loc{margin-left:auto;font-size:12px;color:var(--sub)}
+/* 标注与笔记 */
+.selmenu button.mark{color:#8a5a00;font-weight:600}
+.notes .noteDraft textarea,.notes .anno textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;font-family:inherit;font-size:13px;margin:6px 0;resize:vertical}
+.notes .primary{border:0;background:var(--ink);color:#fff;border-radius:8px;padding:7px 14px}
+.notes .primary:disabled{opacity:.4}
+.notes .anno{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:10px;background:#fff}
+.notes .anno.on{border-color:var(--accent);box-shadow:0 0 0 2px #f3d9c6}
+.notes .annoHead{display:flex;gap:8px;align-items:baseline;font-size:13px}
+.notes .badge{font-size:11px;border-radius:4px;padding:0 6px;background:#FFF3C4;color:#6b4e00}
+.notes .badge.underline{background:#F6E2D3;color:#8a4a1f}
+.notes .excerpt{cursor:pointer;color:var(--ink)}
+.notes .excerpt:hover{color:var(--blue)}
+.notes .annoOps{display:flex;gap:6px;justify-content:flex-end}
+.notes .tiny.danger{color:#b42318}
+.hintbox{background:#FFF6EF;border:1px solid #F0D9C6;color:#7a4a1f;border-radius:8px;padding:8px 10px;font-size:12.5px}
+.notes .muted{color:var(--sub);font-size:12px}

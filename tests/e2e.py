@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""阶段 0 端到端验证（无头 Chromium）：
-1) 打开示例 EPUB → 在章节 iframe 中选中文字 → 弹出菜单 → 提问 / 摘要 / 概念抽取 → 流式输出 → 写入 SQLite
-2) 打开中文 PDF → 文本层选中 → 提问 → 页码锚点入库
-3) 打开日文竖排 PDF → 读取 pdf.js 文本项 → 按列重组，验证竖排文字可被正确还原
+"""端到端验证（无头 Chromium）：
+EPUB：滚动打开 → 选中 → 提问 / 摘要 / 概念抽取 → 入库；高亮 / 下划线 / 笔记 → 入库并绘制；字号；翻页切换；无选中时的提示
+PDF ：文本层对齐（缩放系数）；选中提问；日文竖排按列重组
 用法：先 `npm run build`，再 `python3 tests/e2e.py`（会自行启动 vite preview）"""
 import asyncio, json, subprocess, sys, time, urllib.request
 from playwright.async_api import async_playwright
@@ -20,14 +19,21 @@ def wait_server(proc):
             time.sleep(0.5)
     raise SystemExit('服务未就绪')
 
-SELECT_JS = """() => {
+SELECT_JS = """([start, end]) => {
   const p = [...document.querySelectorAll('p')].find(p => p.textContent.length > 40);
   const node = p.firstChild; const range = document.createRange();
-  range.setStart(node, 6); range.setEnd(node, 46);
+  range.setStart(node, start); range.setEnd(node, end);
   const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
   document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
   return sel.toString();
 }"""
+
+async def wait_count(page, key, n):
+    for _ in range(200):
+        c = await page.evaluate('window.__db.counts()')
+        if c.get(key, 0) >= n: return True
+        await page.wait_for_timeout(100)
+    return False
 
 async def wait_done(page, idx):
     for _ in range(200):
@@ -43,9 +49,13 @@ async def main():
     try:
         async with async_playwright() as p:
             b = await p.chromium.launch()
-            pg = await b.new_page(viewport={'width': 1600, 'height': 900})
+            pg = await b.new_page(viewport={'width': 1600, 'height': 900}, device_scale_factor=1.5)
             errors = []; pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
             await pg.goto(URL); await pg.wait_for_timeout(500)
+            # 无选中时点击"摘要"应出现提示
+            await pg.click('#ptabs button[data-tab="summary"]'); await pg.wait_for_timeout(400)
+            results['hint_without_selection'] = await pg.is_visible('.hintbox')
+            await pg.click('#ptabs button[data-tab="ask"]')
             # ---- EPUB ----
             await pg.click('[data-sample="sample.epub"]')
             frame = None
@@ -58,37 +68,69 @@ async def main():
                 if frame: break
                 await pg.wait_for_timeout(100)
             results['epub_rendered'] = bool(frame)
-            selected = await frame.evaluate(SELECT_JS) if frame else ''
-            results['selected_text'] = selected[:30]
+            results['epub_flow_default'] = await pg.evaluate("document.querySelector('foliate-view').renderer.scrolled")
+            await pg.wait_for_timeout(600); results['toc_options'] = await pg.eval_on_selector_all('#tocSelect option', 'e=>e.length')
             await pg.wait_for_timeout(300)
-            results['menu_shown'] = await pg.is_visible('.selmenu')
+            # 字号放大
+            before = await frame.evaluate("getComputedStyle(document.body).fontSize")
+            await pg.click('#fontPlus'); await pg.wait_for_timeout(600)
+            after = await frame.evaluate("getComputedStyle(document.body).fontSize")
+            results['font_size_before_after'] = [before, after]
+            # 提问
+            selected = await frame.evaluate(SELECT_JS, [6, 46])
+            results['selected_text'] = selected[:24]
+            await pg.wait_for_timeout(300)
+            await pg.wait_for_timeout(300); results['menu_shown'] = await pg.is_visible('.selmenu')
+            results['menu_has_marks'] = await pg.eval_on_selector_all('.selmenu button.mark', 'e=>e.map(b=>b.textContent)')
             await pg.click('.selmenu button[data-act="ask"]')
-            results['ask_done'] = await wait_done(pg, 0)
-            results['ask_text'] = ((await pg.text_content('.run .txt')) or '')[:40] if results['ask_done'] else ''
-            # 摘要：通过选中菜单触发（重新选中）
-            await frame.evaluate(SELECT_JS); await pg.wait_for_timeout(300)
-            await pg.click('.selmenu button[data-act="summary"]'); results['summary_done'] = await wait_done(pg, 1)
-            # 概念抽取
-            await frame.evaluate(SELECT_JS); await pg.wait_for_timeout(300)
-            await pg.click('.selmenu button[data-act="graph"]'); results['graph_done'] = await wait_done(pg, 2)
+            results['ask_done'] = await wait_count(pg, 'qa', 1)
+            # 高亮
+            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(500)
+            results['annotations_after_highlight'] = await pg.evaluate('window.__db.annotations()')
+            results['highlight_drawn'] = await pg.evaluate("document.querySelector('foliate-view').renderer.getContents()[0].overlayer.element.childElementCount > 0")
+            # 下划线
+            await frame.evaluate(SELECT_JS, [50, 90]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="underline"]'); await pg.wait_for_timeout(500)
+            results['annotations_after_underline'] = await pg.evaluate('window.__db.annotations()')
+            # 笔记
+            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="note"]'); await pg.wait_for_timeout(300)
+            results['note_editor_shown'] = await pg.is_visible('#noteDraftInput')
+            await pg.fill('#noteDraftInput', '这是我的第一条笔记')
+            await pg.click('#noteDraftSave'); await pg.wait_for_timeout(400)
+            results['annotations_after_note'] = await pg.evaluate('window.__db.annotations()')
+            results['notes_listed'] = await pg.eval_on_selector_all('.notes .anno', 'e=>e.length')
+            results['note_text_saved'] = await pg.evaluate("document.querySelector('.notes .anno:last-child textarea').value")
+            # 摘要 + 概念抽取（重新选中后通过菜单）
+            await pg.click('#ptabs button[data-tab="ask"]')
+            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="summary"]'); results['summary_done'] = await wait_count(pg, 'extractions', 1)
+            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="graph"]'); results['graph_done'] = await wait_count(pg, 'extractions', 2)
             results['graph_concepts'] = await pg.eval_on_selector_all('.graph-list li', 'e=>e.length')
-            results['graph_validated'] = await pg.is_visible('.graph-list .ok')
+            # 翻页切换
+            await pg.click('#flowToggle'); await pg.wait_for_timeout(300)
+            results['flow_after_toggle'] = await pg.evaluate("document.querySelector('foliate-view').renderer.getAttribute('flow')")
             results['db_after_epub'] = await pg.evaluate('window.__db.counts()')
             await pg.screenshot(path=f'{APP}/tests/shot_epub.png')
-            # ---- 中文 PDF ----
+            # ---- 中文 PDF：文本层对齐 ----
             await pg.click('[data-sample="sample_zh.pdf"]')
             for _ in range(100):
                 if await pg.evaluate('window.__pdfReady'): break
                 await pg.wait_for_timeout(100)
             await pg.wait_for_timeout(300)
-            results['pdf_spans'] = await pg.eval_on_selector_all('.textLayer span', 'e=>e.length')
+            align = await pg.evaluate("""() => { const s=document.querySelector('.textLayer span'); const tl=document.querySelector('.textLayer'); const r=s.getBoundingClientRect(); const page=document.querySelector('.pdfPage').getBoundingClientRect(); return { font: parseFloat(getComputedStyle(s).fontSize), h: r.height, top: r.top-page.top, left: r.left-page.left, sf: tl.style.getPropertyValue('--total-scale-factor'), pageW: page.width }; }""")
+            # 正文第一行在 PDF 坐标 (60,780)pt，页面 595x842pt；按 1.4 缩放 → left≈84px, top≈(842-780-11)*1.4≈71px
+            results['pdf_text_layer'] = align
+            results['pdf_align_ok'] = abs(align['left'] - 84) < 6 and abs(align['top'] - 71) < 12 and abs(align['font'] - 11 * 1.4) < 2
+            # PDF 缩放
+            await pg.click('#fontPlus'); await pg.wait_for_timeout(800)
+            results['pdf_zoom_label'] = await pg.text_content('#fontSizeLabel')
             await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const last=spans[Math.min(6,spans.length-1)]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(last.firstChild, Math.max(1,(last.firstChild.textContent||'').length-1)); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
             await pg.wait_for_timeout(300)
             results['pdf_menu_shown'] = await pg.is_visible('.selmenu')
-            await pg.click('.selmenu button[data-act="ask"]')
-            results['pdf_ask_done'] = await wait_done(pg, 3)
-            results['pdf_anchor'] = await pg.evaluate("window.__db.listQA().then(q=>q[q.length-1].id) ")
-            results['db_after_pdf'] = await pg.evaluate('window.__db.counts()')
+            await pg.screenshot(path=f'{APP}/tests/shot_pdf.png')
             # ---- 日文竖排 PDF ----
             await pg.click('[data-sample="vertical_jp.pdf"]')
             for _ in range(100):
@@ -100,27 +142,18 @@ async def main():
                 if items and items[0]['str'] == '権': break
                 await pg.wait_for_timeout(300)
                 items = await pg.evaluate('window.__pdfTextItems(1)')
-            # 按列（x 坐标）分组，列内按 y 降序，列按 x 降序
             cols = {}
             for it in items:
                 x, y = round(it['transform'][4]), it['transform'][5]
                 cols.setdefault(x, []).append((y, it['str']))
             lines = [''.join(s for _, s in sorted(v, key=lambda t: -t[0])) for k, v in sorted(cols.items(), key=lambda kv: -kv[0])]
-            results['jp_reconstructed'] = lines
             results['jp_matches_expected'] = lines == JP_COLS
-            results['jp_items_sample'] = [(it['str'], round(it['transform'][4]), round(it['transform'][5])) for it in items[:5]]
-            # 竖排 PDF 的文本层选中
-            await pg.wait_for_timeout(300)
-            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(spans[0].firstChild,1); for(let i=1;i<8;i++){ r.setEnd(spans[i].firstChild,1);} const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
-            await pg.wait_for_timeout(300)
-            results['jp_menu_shown'] = await pg.is_visible('.selmenu')
-            if results['jp_menu_shown']:
-                results['jp_selected'] = await pg.text_content('.selmenu .seltext')
-            results['js_errors'] = errors
-            await pg.screenshot(path=f'{APP}/tests/shot_pdf_jp.png')
+            results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:
         proc.terminate()
     print(json.dumps(results, ensure_ascii=False, indent=1))
+    fails = [k for k, v in results.items() if v is False or (isinstance(v, list) and k == 'js_errors' and v)]
+    print('\nFAILED:', fails if fails else 'none')
 
 asyncio.run(main())

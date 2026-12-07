@@ -1,5 +1,5 @@
 // PDF 阅读器：pdf.js 渲染 + 文本层（支持选中）。同时暴露文本抽取结果供日文竖排专项验证。
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
@@ -13,13 +13,18 @@ const viewerPromise = import('pdfjs-dist/web/pdf_viewer.mjs')
 interface Props {
   file: File
   onSelect: (sel: SelectionInfo) => void
+  onReady: (api: { setPdfScale: (s: number) => void; getPdfScale: () => number }) => void
   maxPages?: number
 }
 
-export default function PdfReader({ file, onSelect, maxPages = 20 }: Props) {
+export default function PdfReader({ file, onSelect, onReady, maxPages = 20 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const cbRef = useRef(onSelect)
   cbRef.current = onSelect
+  const [scale, setScale] = useState(1.4)
+  const readyRef = useRef(onReady)
+  readyRef.current = onReady
+  useEffect(() => { readyRef.current({ setPdfScale: (s: number) => setScale(Math.max(0.6, Math.min(3, s))), getPdfScale: () => scale }) }, [scale])
 
   useEffect(() => {
     let cancelled = false
@@ -42,7 +47,7 @@ export default function PdfReader({ file, onSelect, maxPages = 20 }: Props) {
       const n = Math.min(pdf.numPages, maxPages)
       for (let i = 1; i <= n && !cancelled; i++) {
         const page = await pdf.getPage(i)
-        const viewport = page.getViewport({ scale: 1.4 })
+        const viewport = page.getViewport({ scale })
         const pageEl = document.createElement('div')
         pageEl.className = 'pdfPage'
         pageEl.dataset.page = String(i)
@@ -60,6 +65,9 @@ export default function PdfReader({ file, onSelect, maxPages = 20 }: Props) {
         const tl = new TextLayerBuilder({ pdfPage: page })
         tl.div.className = 'textLayer'
         tl.div.dataset.page = String(i)
+        // 文本层的字号按这两个变量换算；不设置会导致选区与正文错位
+        tl.div.style.setProperty('--scale-factor', String(viewport.scale))
+        tl.div.style.setProperty('--total-scale-factor', String(viewport.scale))
         pageEl.appendChild(tl.div)
         await tl.render({ viewport, images: null } as any)
       }
@@ -79,7 +87,7 @@ export default function PdfReader({ file, onSelect, maxPages = 20 }: Props) {
     }
     host.addEventListener('pointerup', onUp)
     return () => { cancelled = true; host.removeEventListener('pointerup', onUp); window.__pdfTextItems = undefined; (window as any).__pdfReady = false }
-  }, [file]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div className="reader-host pdf-host" ref={hostRef} />
 }

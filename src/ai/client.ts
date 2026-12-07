@@ -33,11 +33,12 @@ export async function streamChat(messages: ChatMessage[], opt: StreamOptions): P
 /* ---------- 1. Tauri 代理 ---------- */
 async function tauriStream(messages: ChatMessage[], opt: StreamOptions) {
   const { invoke, Channel } = await import('@tauri-apps/api/core')
-  const ch = new Channel<string>()
-  ch.onmessage = (delta) => { full += delta; opt.onDelta(delta) }
   let full = ''
-  const body = { model: opt.model, messages, stream: true, json: !!opt.json }
-  const result = await invoke<string>('ask_deepseek', { request: body, onDelta: ch })
+  const ch = new Channel<string | { text: string }>()
+  ch.onmessage = (m) => { const delta = typeof m === 'string' ? m : (m?.text ?? ''); full += delta; opt.onDelta(delta) }
+  const result = await invoke<string>('ask_deepseek', {
+    apiKey: opt.apiKey ?? '', model: opt.model, messages, json: !!opt.json, onDelta: ch,
+  })
   return result || full
 }
 

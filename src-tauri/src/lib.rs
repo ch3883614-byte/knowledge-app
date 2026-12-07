@@ -94,6 +94,36 @@ fn app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
+/// 把文件写进数据文件夹（数据库名固定为 knowledge.db，不接受路径分隔符）
+#[tauri::command]
+fn write_app_file(app: tauri::AppHandle, name: String, data: Vec<u8>) -> Result<String, String> {
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err("非法文件名".into());
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法定位数据目录：{e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    let path = dir.join(&name);
+    std::fs::write(&path, &data).map_err(|e| format!("写入失败：{e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// 从数据文件夹读取文件；不存在时返回空数组
+#[tauri::command]
+fn read_app_file(app: tauri::AppHandle, name: String) -> Result<Vec<u8>, String> {
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err("非法文件名".into());
+    }
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法定位数据目录：{e}"))?
+        .join(&name);
+    Ok(std::fs::read(&path).unwrap_or_default())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -102,7 +132,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ask_deepseek,
             read_file_bytes,
-            app_data_dir
+            app_data_dir,
+            write_app_file,
+            read_app_file
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 应用启动失败");

@@ -1,28 +1,54 @@
-// EPUB 阅读器：foliate-js 的 <foliate-view>。负责打开文件、监听选区、生成 EPUB CFI 锚点。
+// EPUB 阅读器：foliate-js 的 <foliate-view>。
+// 职责：打开文件、滚动/翻页、目录、字号、选中文字生成 CFI 锚点、高亮/下划线标注的绘制与点击。
 import { useEffect, useRef } from 'react'
+import { Overlayer } from 'foliate-js/overlayer.js'
 import '../../node_modules/foliate-js/view.js'
-import type { SelectionInfo } from '../types'
+import type { AnnotationRecord, LocationInfo, ReaderApi, SelectionInfo } from '../types'
+
+export const HIGHLIGHT_COLOR = '#FFE28A'
+export const UNDERLINE_COLOR = '#D4875A'
 
 interface Props {
   file: File
+  annotations: AnnotationRecord[]
   onSelect: (sel: SelectionInfo) => void
-  onRelocate?: (cfi: string) => void
-  initialCfi?: string
+  onRelocate?: (loc: LocationInfo) => void
+  onAnnotationClick?: (cfi: string) => void
+  onReady: (api: ReaderApi) => void
 }
 
-export default function EpubReader({ file, onSelect, onRelocate, initialCfi }: Props) {
+const cssFor = (size: number) => `
+  html { font-size: ${size}px !important; }
+  body, p, li, div, blockquote, dd, dt, td, th { font-size: ${size}px !important; line-height: 1.85 !important; }
+  h1 { font-size: ${Math.round(size * 1.6)}px !important; } h2 { font-size: ${Math.round(size * 1.4)}px !important; }
+  h3 { font-size: ${Math.round(size * 1.2)}px !important; } h4, h5, h6 { font-size: ${size}px !important; }
+  body { color: #1A2029; }
+  p { text-align: justify; }
+  img, svg, video { max-width: 100% !important; height: auto !important; }
+`
+
+export default function EpubReader({ file, annotations, onSelect, onRelocate, onAnnotationClick, onReady }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const viewRef = useRef<any>(null)
-  const cbRef = useRef({ onSelect, onRelocate })
-  cbRef.current = { onSelect, onRelocate }
+  const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick })
+  cbRef.current = { onSelect, onRelocate, onAnnotationClick }
+  const annRef = useRef(annotations)
+  annRef.current = annotations
 
   useEffect(() => {
     let cancelled = false
     const host = hostRef.current!
     const view = document.createElement('foliate-view') as any
-    view.setAttribute('flow', 'paginated')
+    view.setAttribute('flow', 'scrolled')
     host.appendChild(view)
-    viewRef.current = view
+    let fontSize = 17
+
+    const drawAnnotation = (detail: any) => {
+      const annotation = detail.annotation || {}
+      const isUnderline = annotation.style === 'underline'
+      const color = annotation.color || (isUnderline ? UNDERLINE_COLOR : HIGHLIGHT_COLOR)
+      if (isUnderline) detail.draw(Overlayer.underline, { color })
+      else detail.draw(Overlayer.highlight, { color })
+    }
 
     const attachDoc = (doc: Document, index: number) => {
       if (!doc || (doc as any).__ksHooked) return
@@ -50,24 +76,68 @@ export default function EpubReader({ file, onSelect, onRelocate, initialCfi }: P
     }
 
     view.addEventListener('relocate', (e: any) => {
-      const cfi = e.detail?.cfi
-      if (cfi) cbRef.current.onRelocate?.(cfi)
+      const d = e.detail || {}
+      cbRef.current.onRelocate?.({ cfi: d.cfi ?? '', fraction: d.fraction ?? 0, label: d.tocItem?.label ?? '' })
     })
+    view.addEventListener('draw-annotation', (e: any) => drawAnnotation(e.detail))
+    view.addEventListener('show-annotation', (e: any) => cbRef.current.onAnnotationClick?.(e.detail?.value))
+
+    const api: ReaderApi = {
+      goTo: async (href: string) => { await view.goTo(href) },
+      setFontSize: (px: number) => {
+        fontSize = Math.max(12, Math.min(32, px))
+        view.renderer?.setStyles?.(cssFor(fontSize))
+      },
+      setFlow: (flow: 'scrolled' | 'paginated') => { view.renderer?.setAttribute('flow', flow) },
+      goLeft: () => view.goLeft?.(),
+      goRight: () => view.goRight?.(),
+      toc: [],
+      addAnnotation: (a: AnnotationRecord) => {
+        view.addAnnotation({ value: a.cfi, style: a.style, color: a.color, id: a.id }).catch(() => {})
+      },
+      deleteAnnotation: (cfi: string) => { view.deleteAnnotation({ value: cfi }).catch(() => {}) },
+      lastCfi: () => view.lastLocation?.cfi ?? '',
+    }
+
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      if (view.renderer?.getAttribute('flow') !== 'paginated') return
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); view.goLeft?.() }
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); view.goRight?.() }
+    }
+    document.addEventListener('keydown', onKey)
 
     view.open(file).then(async () => {
       if (cancelled) return
-      // 后续章节加载时挂钩
+      // 视图上的 flow 属性不会自动转发给渲染器，这里显式设定滚动模式
+      view.renderer?.setAttribute('flow', 'scrolled')
+      view.renderer?.setStyles?.(cssFor(fontSize))
       view.renderer?.addEventListener('load', (e: any) => attachDoc(e.detail?.doc, e.detail?.index))
-      // 初始定位（官方 demo 在 open 后调用 init / next 触发首屏显示）
-      try { if (initialCfi) { await view.init({ lastLocation: initialCfi, showTextStart: false }) } else { await view.renderer.next() } } catch (e) { console.warn('初始定位失败', e) }
-      // 当前章节
+      try { await view.renderer.next() } catch (e) { console.warn('初始定位失败', e) }
       const contents = view.renderer?.getContents?.() ?? []
       contents.forEach((c: any) => attachDoc(c.doc, c.index))
-      if (initialCfi) { try { await view.goTo(initialCfi) } catch {} }
+      // 目录（展开两级）
+      const toc: ReaderApi['toc'] = []
+      const walk = (items: any[], depth: number) => (items ?? []).forEach((it: any) => { toc.push({ label: it.label ?? it.href, href: it.href, depth }); if (it.subitems?.length) walk(it.subitems, depth + 1) })
+      walk(view.book?.toc ?? [], 0)
+      api.toc = toc
+      onReady(api)
+      // 恢复本书已有的标注
+      for (const a of annRef.current) api.addAnnotation(a)
     }).catch((err: unknown) => console.error('打开 EPUB 失败', err))
 
-    return () => { cancelled = true; view.remove(); viewRef.current = null }
+    return () => {
+      cancelled = true
+      document.removeEventListener('keydown', onKey)
+      view.remove()
+    }
   }, [file]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 标注列表变化时：新加的画上（简单的全量对比由 App 负责，这里只画新增）
+  useEffect(() => {
+    // 由 App 通过 api.addAnnotation 调用；此处无需处理
+  }, [annotations])
 
   return <div className="reader-host" ref={hostRef} />
 }
