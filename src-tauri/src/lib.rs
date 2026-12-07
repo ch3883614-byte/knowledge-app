@@ -54,7 +54,7 @@ async fn ask_deepseek(
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("读取流失败：{e}"))?;
         buf.extend_from_slice(&chunk);
-        while let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
+        while let Some(pos) = buf.windows(2).position(|w| w[0] == b'\n' && w[1] == b'\n') {
             let event = String::from_utf8_lossy(&buf[..pos]).to_string();
             buf.drain(..pos + 2);
             for line in event.lines() {
