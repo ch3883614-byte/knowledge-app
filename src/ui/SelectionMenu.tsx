@@ -1,0 +1,33 @@
+import { useEffect, useState } from 'react'
+import type { SelectionInfo } from '../types'
+
+type Action = 'ask' | 'summary' | 'translate' | 'graph'
+
+interface Props {
+  sel: SelectionInfo | null
+  onAction: (action: Action, sel: SelectionInfo) => void
+  onClose: () => void
+}
+
+const ACTIONS: Array<{ id: Action; label: string }> = [
+  { id: 'ask', label: '提问' }, { id: 'summary', label: '摘要' }, { id: 'translate', label: '翻译' }, { id: 'graph', label: '概念图谱' },
+]
+
+export default function SelectionMenu({ sel, onAction, onClose }: Props) {
+  const [x, setX] = useState(0), [y, setY] = useState(0)
+  useEffect(() => {
+    if (!sel) return
+    const w = 260
+    setX(Math.min(sel.menuX, window.innerWidth - w - 12))
+    setY(Math.min(sel.menuY, window.innerHeight - 56))
+  }, [sel])
+  if (!sel) return null
+  return (
+    <div className="selmenu" style={{ left: x, top: y }} onPointerDown={e => e.stopPropagation()}>
+      {ACTIONS.map(a => (
+        <button key={a.id} data-act={a.id} onClick={() => { onAction(a.id, sel); onClose() }}>{a.label}</button>
+      ))}
+      <span className="seltext" title={sel.text}>{sel.text.slice(0, 40)}{sel.text.length > 40 ? '…' : ''}</span>
+    </div>
+  )
+}

@@ -1,0 +1,118 @@
+// AI 调用层：统一入口。三种传输方式自动选择：
+//  1) Tauri 环境：经 Rust 侧代理（密钥不出本机，不受浏览器跨域限制）
+//  2) 浏览器 + 已填密钥：直接调用 DeepSeek（OpenAI 兼容协议，SSE 流式）
+//  3) 无密钥 / mock 模式：本地模拟流式输出，用于开发与测试
+import type { AiMode } from '../types'
+
+export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string }
+
+export interface StreamOptions {
+  mode: AiMode
+  apiKey?: string
+  model: string
+  json?: boolean
+  signal?: AbortSignal
+  onDelta: (text: string) => void
+}
+
+export const DEFAULT_MODEL = 'deepseek-chat'
+
+export function detectMode(): AiMode {
+  const saved = localStorage.getItem('ks.ai.mode')
+  if (saved === 'live' || saved === 'mock') return saved
+  return 'mock'
+}
+
+export async function streamChat(messages: ChatMessage[], opt: StreamOptions): Promise<string> {
+  if (opt.signal?.aborted) throw new DOMException('aborted', 'AbortError')
+  if (opt.mode === 'mock') return mockStream(messages, opt)
+  if (window.__TAURI_INTERNALS__) return tauriStream(messages, opt)
+  return directStream(messages, opt)
+}
+
+/* ---------- 1. Tauri 代理 ---------- */
+async function tauriStream(messages: ChatMessage[], opt: StreamOptions) {
+  const { invoke, Channel } = await import('@tauri-apps/api/core')
+  const ch = new Channel<string>()
+  ch.onmessage = (delta) => { full += delta; opt.onDelta(delta) }
+  let full = ''
+  const body = { model: opt.model, messages, stream: true, json: !!opt.json }
+  const result = await invoke<string>('ask_deepseek', { request: body, onDelta: ch })
+  return result || full
+}
+
+/* ---------- 2. 浏览器直连 ---------- */
+async function directStream(messages: ChatMessage[], opt: StreamOptions) {
+  if (!opt.apiKey) throw new Error('未填写 DeepSeek API 密钥（设置中填写，或切换到模拟模式）')
+  const body: Record<string, unknown> = { model: opt.model, messages, stream: true }
+  if (opt.json) body.response_format = { type: 'json_object' }
+  const res = await fetch('https://api.deepseek.com/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opt.apiKey}` },
+    body: JSON.stringify(body),
+    signal: opt.signal,
+  })
+  if (!res.ok || !res.body) throw new Error(`DeepSeek 请求失败：HTTP ${res.status} ${await res.text().catch(() => '')}`)
+  return readSse(res.body, opt.onDelta)
+}
+
+export async function readSse(body: ReadableStream<Uint8Array>, onDelta: (t: string) => void): Promise<string> {
+  const reader = body.getReader()
+  const dec = new TextDecoder()
+  let buf = '', full = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += dec.decode(value, { stream: true })
+    let idx: number
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trim()
+      buf = buf.slice(idx + 1)
+      if (!line.startsWith('data:')) continue
+      const payload = line.slice(5).trim()
+      if (payload === '[DONE]') return full
+      try {
+        const json = JSON.parse(payload)
+        const delta = json.choices?.[0]?.delta?.content
+        if (delta) { full += delta; onDelta(delta) }
+      } catch { /* 忽略无法解析的行 */ }
+    }
+  }
+  return full
+}
+
+/* ---------- 3. 本地模拟 ---------- */
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+function mockAnswerFor(messages: ChatMessage[]): string {
+  const last = [...messages].reverse().find(m => m.role === 'user')?.content ?? ''
+  if (last.includes('只输出 JSON')) {
+    const quoted = (last.match(/「(.+?)」/) || [])[1] ?? '选中文本'
+    return JSON.stringify({
+      center: quoted,
+      concepts: [
+        { name: '规训权力', year: '1975', relation: '共通', strength: 5, origin: '福柯《规训与惩罚》' },
+        { name: '全景敞视主义', year: '1975', relation: '组成', strength: 5, origin: '福柯《规训与惩罚》' },
+        { name: '规范化裁决', year: '1975', relation: '组成', strength: 5, origin: '福柯《规训与惩罚》' },
+        { name: '治理术', year: '1978', relation: '承接', strength: 4, origin: '福柯法兰西学院讲稿' },
+        { name: '绩效主体', year: '2010', relation: '对立', strength: 3, origin: '韩炳哲《倦怠社会》' },
+        { name: '注意力经济', year: '2017', relation: '类比', strength: 2, origin: 'AI 延伸' },
+      ],
+    }, null, 2)
+  }
+  if (last.startsWith('将以下文本翻译成英文')) return 'Foucault calls the sum of these techniques "disciplinary power". Its lever is no longer the terrifying spectacle of punishment, but "normality": a set of measurable standards against which every body is judged, so that those who deviate become visible on their own. Power thus no longer needs to be constantly present—it is written into timetables, factory floor plans and examination rankings.'
+  if (last.startsWith('请为以下文本写摘要')) return '概要：本段界定"规训权力"——以"正常"为杠杆、以时间表与考核为载体的一整套微观权力技术。\n要点：\n1. 公开酷刑退场，安静的技术（时间表、操练、考核、档案）登场；\n2. 权力的杠杆从畏惧转向"正常"与可测量的标准；\n3. 权力不再需要时时在场，它被写进课表、平面图与名次等日常装置。'
+  return '（模拟回答）你选中的这段文字，核心在于把权力从"施加于身体的暴力"重新描述为"安排身体的技术"：时间表、操练、考核、档案并不压制人，而是把人组织成可比较、可打分、可改进的对象。\n\n这正是"规训权力"区别于主权权力之处——后者"让人死或让人活"，前者"让人变得驯顺而有用来"。\n\n可以继续追问：这套技术与今天的算法管理有什么连续性？[来源：当前章节 · 模拟]'
+}
+
+async function mockStream(messages: ChatMessage[], opt: StreamOptions): Promise<string> {
+  const full = mockAnswerFor(messages)
+  const t0 = performance.now()
+  for (let i = 0; i < full.length; i += 3) {
+    if (opt.signal?.aborted) throw new DOMException('aborted', 'AbortError')
+    const delta = full.slice(i, i + 3)
+    opt.onDelta(delta)
+    await sleep(12)
+  }
+  return full
+}

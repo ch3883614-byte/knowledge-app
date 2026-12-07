@@ -1,0 +1,48 @@
+# 自动构建 Windows 安装包：每次推送代码后，在 GitHub 的服务器上编译 Tauri 应用，
+# 产物（.exe / .msi）出现在仓库的 Releases 页面，可直接下载安装。
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend (type-check + bundle)
+        run: npm run build
+
+      - name: Build Tauri app and create release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: .
+          tagName: app-v__VERSION__
+          releaseName: '个人知识系统 v__VERSION__'
+          releaseBody: '自动构建。下载下方 Assets 中的 .exe（NSIS 安装包）或 .msi 安装即可。'
+          releaseDraft: false
+          prerelease: false

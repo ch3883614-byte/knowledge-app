@@ -1,0 +1,41 @@
+-- 阶段 0 最小表结构（与方案文档 5.2 节对应，字段做了精简）
+CREATE TABLE IF NOT EXISTS sources (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  language TEXT,
+  file_path TEXT,
+  imported_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS anchors (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES sources(id),
+  anchor_type TEXT NOT NULL,
+  value TEXT NOT NULL,
+  text_excerpt TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS qa (
+  id TEXT PRIMARY KEY,
+  anchor_id TEXT REFERENCES anchors(id),
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  model TEXT,
+  mode TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS extractions (
+  id TEXT PRIMARY KEY,
+  anchor_id TEXT REFERENCES anchors(id),
+  kind TEXT NOT NULL,
+  json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_ops (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  model TEXT,
+  mode TEXT,
+  ms INTEGER,
+  created_at TEXT NOT NULL
+);
