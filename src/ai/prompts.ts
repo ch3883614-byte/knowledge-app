@@ -22,8 +22,13 @@ export function summaryPrompt(input: PromptInput): ChatMessage[] {
 }
 
 export function translatePrompt(input: PromptInput): ChatMessage[] {
-  return [{ role: 'system', content: '你是严谨的学术翻译，保留术语的准确性。' },
-    { role: 'user', content: `将以下文本翻译成${input.targetLanguage ?? '英文'}，只输出译文：\n\n「${input.selectedText}」` }]
+  return [{ role: 'system', content: '你是严谨的学术翻译，保留术语的准确性，只输出译文，不要解释。' },
+    { role: 'user', content: `将以下文本翻译成${input.targetLanguage ?? '中文'}，只输出译文：\n\n「${input.selectedText}」` }]
+}
+
+/** 翻译方向：含中日韩文字 → 译成英文；否则 → 译成中文 */
+export function translationTargetFor(text: string): string {
+  return /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(text) ? '英文' : '中文'
 }
 
 export function extractPrompt(input: PromptInput): ChatMessage[] {

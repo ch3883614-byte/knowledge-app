@@ -101,9 +101,10 @@ function mockAnswerFor(messages: ChatMessage[]): string {
       ],
     }, null, 2)
   }
-  if (last.startsWith('将以下文本翻译成英文')) return 'Foucault calls the sum of these techniques "disciplinary power". Its lever is no longer the terrifying spectacle of punishment, but "normality": a set of measurable standards against which every body is judged, so that those who deviate become visible on their own. Power thus no longer needs to be constantly present—it is written into timetables, factory floor plans and examination rankings.'
+  if (last.includes('翻译成中文')) return '福柯把这套技术的总和称为"规训权力"。它的杠杆不再是令人畏惧的酷刑，而是"正常"：一套可以测量的标准，用来衡量每一个身体，让偏离标准的人自动显形。'
+  if (last.includes('翻译成英文')) return 'Foucault calls the sum of these techniques "disciplinary power". Its lever is no longer the terrifying spectacle of punishment, but "normality": a set of measurable standards against which every body is judged, so that those who deviate become visible on their own.'
   if (last.startsWith('请为以下文本写摘要')) return '概要：本段界定"规训权力"——以"正常"为杠杆、以时间表与考核为载体的一整套微观权力技术。\n要点：\n1. 公开酷刑退场，安静的技术（时间表、操练、考核、档案）登场；\n2. 权力的杠杆从畏惧转向"正常"与可测量的标准；\n3. 权力不再需要时时在场，它被写进课表、平面图与名次等日常装置。'
-  return '（模拟回答）你选中的这段文字，核心在于把权力从"施加于身体的暴力"重新描述为"安排身体的技术"：时间表、操练、考核、档案并不压制人，而是把人组织成可比较、可打分、可改进的对象。\n\n这正是"规训权力"区别于主权权力之处——后者"让人死或让人活"，前者"让人变得驯顺而有用来"。\n\n可以继续追问：这套技术与今天的算法管理有什么连续性？[来源：当前章节 · 模拟]'
+  return '（模拟回答）你选中的这段文字，核心在于把权力从"施加于身体的暴力"重新描述为**安排身体的技术**：时间表、操练、考核、档案并不压制人，而是把人组织成可比较、可打分、可改进的对象。\n\n这正是**规训权力**区别于主权权力之处——后者"让人死或让人活"，前者"让人变得驯顺而有用来"。\n\n可以继续追问：\n- 这套技术与今天的算法管理有什么连续性？\n- 它与**绩效主体**的自我剥削是同一件事吗？[来源：当前章节 · 模拟]'
 }
 
 async function mockStream(messages: ChatMessage[], opt: StreamOptions): Promise<string> {

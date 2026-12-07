@@ -84,6 +84,9 @@ async def main():
             results['menu_has_marks'] = await pg.eval_on_selector_all('.selmenu button.mark', 'e=>e.map(b=>b.textContent)')
             await pg.click('.selmenu button[data-act="ask"]')
             results['ask_done'] = await wait_count(pg, 'qa', 1)
+            results['ask_question_shown'] = await pg.is_visible('.run .q')
+            results['ask_md_bold'] = (await pg.eval_on_selector_all('.run .txt strong', 'e=>e.length')) > 0
+            results['ask_md_list'] = (await pg.eval_on_selector_all('.run .txt .md-li', 'e=>e.length')) > 0
             # 高亮
             await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
             await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(500)
@@ -125,9 +128,31 @@ async def main():
             # 翻页切换
             await pg.click('#flowToggle'); await pg.wait_for_timeout(300)
             results['flow_after_toggle'] = await pg.evaluate("document.querySelector('foliate-view').renderer.getAttribute('flow')")
+            await pg.click('#flowToggle'); await pg.wait_for_timeout(600)  # 切回滚动
+            # 滚轮到底自动进入下一章
+            before = await pg.evaluate("document.querySelector('foliate-view').lastLocation.cfi")
+            fb = await (await pg.query_selector('foliate-view')).bounding_box()
+            await pg.mouse.move(fb['x'] + fb['width']/2, fb['y'] + fb['height']/2)
+            await pg.mouse.wheel(0, 2000); await pg.wait_for_timeout(250)
+            await pg.mouse.wheel(0, 2000); await pg.wait_for_timeout(1500)
+            after = await pg.evaluate("document.querySelector('foliate-view').lastLocation.cfi")
+            results['wheel_next_section'] = (before != after)
+            results['wheel_cfi_after'] = after[:12]
+            # 面板 / 书架收起与分割线拖动
+            await pg.click('#togPanel'); await pg.wait_for_timeout(200); results['panel_collapsed'] = not (await pg.is_visible('.panel'))
+            await pg.click('#togPanel'); await pg.wait_for_timeout(200)
+            await pg.click('#togSide'); await pg.wait_for_timeout(200); results['side_collapsed'] = not (await pg.is_visible('.side'))
+            await pg.click('#togSide'); await pg.wait_for_timeout(200)
+            box = await (await pg.query_selector('[data-split="right"]')).bounding_box()
+            w0 = await pg.evaluate("document.querySelector('.panel').getBoundingClientRect().width")
+            await pg.mouse.move(box['x']+3, box['y']+300); await pg.mouse.down(); await pg.mouse.move(box['x']-120, box['y']+300, steps=6); await pg.mouse.up(); await pg.wait_for_timeout(200)
+            w1 = await pg.evaluate("document.querySelector('.panel').getBoundingClientRect().width")
+            results['splitter_drag'] = (w1 - w0) > 60
             results['db_after_epub'] = await pg.evaluate('window.__db.counts()')
             await pg.screenshot(path=f'{APP}/tests/shot_epub.png')
+            last_cfi = await pg.evaluate("document.querySelector('foliate-view').lastLocation.cfi")
             # ---- 中文 PDF：文本层对齐 ----
+            ext_before = (await pg.evaluate('window.__db.counts()'))['extractions']
             await pg.click('[data-sample="sample_zh.pdf"]')
             for _ in range(100):
                 if await pg.evaluate('window.__pdfReady'): break
@@ -140,9 +165,16 @@ async def main():
             # PDF 缩放
             await pg.click('#fontPlus'); await pg.wait_for_timeout(800)
             results['pdf_zoom_label'] = await pg.text_content('#fontSizeLabel')
+            results['pdf_page_width_grew'] = (await pg.evaluate("document.querySelector('.pdfPage').getBoundingClientRect().width")) > w0 + 50
             await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const last=spans[Math.min(6,spans.length-1)]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(last.firstChild, Math.max(1,(last.firstChild.textContent||'').length-1)); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
             await pg.wait_for_timeout(300)
             results['pdf_menu_shown'] = await pg.is_visible('.selmenu')
+            # PDF 高亮：选中 → 高亮 → 文本层套用样式；缩放后仍然保留
+            await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(600)
+            results['pdf_highlight_spans'] = await pg.eval_on_selector_all('.textLayer span.ks-hl', 'e=>e.length')
+            await pg.click('#fontPlus'); await pg.wait_for_timeout(1500)
+            results['pdf_highlight_kept_after_zoom'] = await pg.eval_on_selector_all('.textLayer span.ks-hl', 'e=>e.length') > 0
+            await pg.click('#fontMinus'); await pg.wait_for_timeout(1500)
             await pg.screenshot(path=f'{APP}/tests/shot_pdf.png')
             # ---- 日文竖排 PDF ----
             await pg.click('[data-sample="vertical_jp.pdf"]')
@@ -161,6 +193,29 @@ async def main():
                 cols.setdefault(x, []).append((y, it['str']))
             lines = [''.join(s for _, s in sorted(v, key=lambda t: -t[0])) for k, v in sorted(cols.items(), key=lambda kv: -kv[0])]
             results['jp_matches_expected'] = lines == JP_COLS
+            # 英文 PDF → 翻译应译成中文
+            await pg.click('[data-sample="sample_en.pdf"]')
+            for _ in range(100):
+                if await pg.evaluate('window.__pdfReady'): break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(400)
+            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(spans[Math.min(3,spans.length-1)].firstChild, 3); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
+            await pg.wait_for_timeout(300)
+            if await pg.is_visible('.selmenu'):
+                await pg.click('.selmenu button[data-act="translate"]')
+                for _ in range(200):
+                    if (await pg.evaluate('window.__db.counts()'))['extractions'] >= ext_before + 1: break
+                    await pg.wait_for_timeout(100)
+                await pg.click('#ptabs button[data-tab="translate"]'); await pg.wait_for_timeout(300)
+                results['translate_en_to_zh'] = '福柯' in ((await pg.text_content('.run .txt')) or '')
+            # 进度记忆：切回 EPUB，应停留在第二章
+            await pg.locator('.side .book').first.click()
+            for _ in range(100):
+                if await pg.evaluate("!!document.querySelector('foliate-view') && document.querySelector('foliate-view').lastLocation"): break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(800)
+            results['progress_restored_cfi'] = ((await pg.evaluate("document.querySelector('foliate-view').lastLocation.cfi")) or '')[:10]
+            results['progress_restored'] = results['progress_restored_cfi'] == last_cfi[:10]
             results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:

@@ -6,13 +6,25 @@ import AiPanel from './ui/AiPanel'
 import Sidebar from './ui/Sidebar'
 import ReaderToolbar from './ui/ReaderToolbar'
 import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, deleteAnnotationRow, listSources, loadDbFromDisk,
-  listFavorites, addFavorite, deleteFavoriteRow, favoritesForSource, updateAnnotationNote } from './store/db'
+  listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation } from './store/db'
 import { pickBookFile, readFileByPath } from './store/files'
 import type { AnnotationRecord, FavoriteRecord, LocationInfo, ReaderApi, SelectionInfo, Source, SourceType } from './types'
 import './styles.css'
 
 interface Opened { file: File; source: Source }
 type Action = 'ask' | 'summary' | 'translate' | 'graph' | 'highlight' | 'underline' | 'note' | 'favorite'
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
+
+/** 可拖动的分割线：side='left' 调书架宽度，'right' 调 AI 面板宽度 */
+function Splitter({ side, onResize }: { side: 'left' | 'right'; onResize: (clientX: number) => void }) {
+  const [on, setOn] = useState(false)
+  return (
+    <div className={'splitter' + (on ? ' on' : '')} data-split={side}
+      onPointerDown={e => { (e.target as HTMLElement).setPointerCapture(e.pointerId); setOn(true) }}
+      onPointerMove={e => { if (on) onResize(e.clientX) }}
+      onPointerUp={() => setOn(false)} onPointerCancel={() => setOn(false)} />
+  )
+}
 
 export default function App() {
   const [sources, setSources] = useState<Source[]>([])
@@ -29,10 +41,17 @@ export default function App() {
   const [pdfScale, setPdfScale] = useState(1.4)
   const [flow, setFlow] = useState<'scrolled' | 'paginated'>('scrolled')
   const [loc, setLoc] = useState<LocationInfo | null>(null)
+  const [sideW, setSideW] = useState(220), [panelW, setPanelW] = useState(400)
+  const [sideOpen, setSideOpen] = useState(true), [panelOpen, setPanelOpen] = useState(true)
   const apiRef = useRef<ReaderApi | null>(null)
   const [readerApi, setReaderApi] = useState<ReaderApi | null>(null)
+  const [pdfApi, setPdfApi] = useState<{ applyAnnotations: (l: AnnotationRecord[]) => void } | null>(null)
   const filesById = useRef(new Map<string, File>())
   const pendingGoTo = useRef<string | null>(null)
+  const locById = useRef(new Map<string, string>())
+  const openedRef = useRef<Opened | null>(null)
+  openedRef.current = opened
+  const saveLocTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const refresh = async () => setDbCounts(await counts())
   const reloadFavorites = async () => setFavorites(await listFavorites())
@@ -40,7 +59,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       await getDb()
-      await loadDbFromDisk() // 桌面版：从数据文件夹恢复
+      await loadDbFromDisk()
       setSources(await listSources())
       window.__db = { counts, listQA, annotations: async () => (await getDb()).exec('SELECT COUNT(*) FROM annotations')[0]?.values[0]?.[0] ?? 0 } as any
       await reloadFavorites()
@@ -77,9 +96,8 @@ export default function App() {
     await openFile(picked.file, type, picked.file.name.replace(/\.(epub|pdf)$/i, ''), 'zh', undefined, picked.path)
   }
 
-  /** 打开一本书（会话内缓存的文件，或按记录的路径重新读取），返回是否成功 */
   const openSourceById = async (id: string): Promise<boolean> => {
-    if (opened?.source.id === id) return true
+    if (openedRef.current?.source.id === id) return true
     const src = sources.find(s => s.id === id)
     if (!src) return false
     let file = filesById.current.get(id) ?? null
@@ -89,13 +107,23 @@ export default function App() {
     return true
   }
 
+  // 记住阅读位置：滚动/翻页时更新，稍后写入数据库
+  const onRelocate = (l: LocationInfo) => {
+    setLoc(l)
+    const src = openedRef.current?.source
+    if (!src || !l.cfi) return
+    locById.current.set(src.id, l.cfi)
+    if (saveLocTimer.current) clearTimeout(saveLocTimer.current)
+    saveLocTimer.current = setTimeout(() => { updateSourceLocation(src.id, l.cfi) }, 800)
+  }
+  const initialCfiFor = (id: string) => locById.current.get(id) ?? null
+
   const onReady = (api: ReaderApi) => {
     apiRef.current = api; setReaderApi(api)
     const target = pendingGoTo.current
     if (target) {
       pendingGoTo.current = null
       api.goTo(target).then(() => {
-        // 定位后用细框闪一下，告诉用户"就是这里"
         const flash: AnnotationRecord = { id: 'flash', source_id: '', cfi: target, style: 'outline', color: UNDERLINE_COLOR, text_excerpt: '', note: '', created_at: '', updated_at: '' }
         api.addAnnotation(flash)
         setTimeout(() => api.deleteAnnotation(target), 2500)
@@ -103,14 +131,19 @@ export default function App() {
     }
   }
 
+  const isEpubAnchor = (s: SelectionInfo) => s.anchor.anchor_type === 'cfi' && !!s.anchor.value
+
   const onAction = async (action: Action, s: SelectionInfo) => {
     if (!opened) return
     if (!s.anchor.value && action !== 'ask') return
     if (action === 'highlight' || action === 'underline') {
       const row = await addAnnotationRow({ source_id: opened.source.id, cfi: s.anchor.value, style: action, color: action === 'underline' ? UNDERLINE_COLOR : HIGHLIGHT_COLOR, text_excerpt: s.text, note: '' })
-      setAnnotations(a => [...a, row]); apiRef.current?.addAnnotation(row); refresh(); return
+      setAnnotations(a => [...a, row])
+      if (isEpubAnchor(s)) apiRef.current?.addAnnotation(row)
+      refresh(); return
     }
     if (action === 'favorite') {
+      if (!isEpubAnchor(s)) return // PDF 的收藏定位需要页码锚点支持，先只做 EPUB
       await addFavorite(opened.source.id, s.anchor.value, s.text)
       await reloadFavorites(); refresh(); return
     }
@@ -122,7 +155,7 @@ export default function App() {
     if (!noteDraft || !opened || !noteDraft.anchor.value) return
     const text = (document.getElementById('noteDraftInput') as HTMLTextAreaElement)?.value.trim() ?? ''
     const row = await addAnnotationRow({ source_id: opened.source.id, cfi: noteDraft.anchor.value, style: 'highlight', color: HIGHLIGHT_COLOR, text_excerpt: noteDraft.text, note: text })
-    setAnnotations(a => [...a, row]); apiRef.current?.addAnnotation(row); setNoteDraft(null); refresh()
+    setAnnotations(a => [...a, row]); if (isEpubAnchor(noteDraft)) apiRef.current?.addAnnotation(row); setNoteDraft(null); refresh()
   }
 
   const onDeleteAnnotation = async (id: string) => {
@@ -130,57 +163,66 @@ export default function App() {
     if (!a) return
     await deleteAnnotationRow(id)
     setAnnotations(list => list.filter(x => x.id !== id))
-    apiRef.current?.deleteAnnotation(a.cfi)
+    if (a.cfi.startsWith('epubcfi')) apiRef.current?.deleteAnnotation(a.cfi)
     refresh()
   }
 
   const onGoToAnnotation = (a: AnnotationRecord) => {
     setActiveAnno(a.id)
-    apiRef.current?.goTo(a.cfi)
+    if (a.cfi.startsWith('epubcfi')) apiRef.current?.goTo(a.cfi)
     setSel({ text: a.text_excerpt, anchor: { anchor_type: 'cfi', value: a.cfi }, menuX: 0, menuY: 0 })
   }
 
   const onGoToFavorite = async (f: FavoriteRecord) => {
     const ok = await openSourceById(f.source_id)
     if (!ok) { alert('找不到这本书的文件（可能是文件被移动或删除）。请重新从左侧导入。'); return }
-    if (opened?.source.id === f.source_id && apiRef.current && !pendingGoTo.current) {
-      // 已打开：直接定位
-      pendingGoTo.current = f.cfi
-      onReady(apiRef.current)
-    } else {
-      pendingGoTo.current = f.cfi // 打开完成后由 onReady 处理
-    }
+    if (openedRef.current?.source.id === f.source_id && apiRef.current) { pendingGoTo.current = f.cfi; onReady(apiRef.current) }
+    else pendingGoTo.current = f.cfi
   }
 
   const onDeleteFavorite = async (id: string) => { await deleteFavoriteRow(id); await reloadFavorites(); refresh() }
 
   const isPdf = opened?.source.type === 'pdf'
   const favOutlines: AnnotationRecord[] = favorites.filter(f => f.source_id === opened?.source.id).map(f => ({ id: f.id, source_id: f.source_id, cfi: f.cfi, style: 'outline', color: UNDERLINE_COLOR, text_excerpt: f.text_excerpt, note: '', created_at: f.created_at, updated_at: f.created_at }))
+  const pdfAnns = annotations.filter(a => a.cfi.startsWith('pdf:'))
+
+  // PDF 标注变化 → 在文本层上重绘
+  useEffect(() => { if (isPdf) pdfApi?.applyAnnotations(pdfAnns) }, [annotations, pdfApi, isPdf]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const gridCls = 'app' + (sideOpen ? '' : ' noSide') + (panelOpen ? '' : ' noPanel')
+  const initialCfi = opened ? initialCfiFor(opened.source.id) : null
 
   return (
     <div className="app-root">
       <header className="topbar">
         <span className="brand">个人知识系统</span>
-        <span className="tag">v0.3 预览版</span>
+        <span className="tag">v0.4 预览版</span>
+        <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
+        <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <nav className="stats">
           {Object.entries(dbCounts).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏' } as Record<string, string>)[k] ?? k} {v}</span>)}
         </nav>
       </header>
-      <div className="app">
-        <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSample={onSample} onOpenFile={f => openFile(f, f.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf', f.name, 'zh')} onOpenSource={openSourceById} onPickFile={onPickFile} />
+      <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
+        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSample={onSample} onOpenFile={f => openFile(f, f.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf', f.name, 'zh')} onOpenSource={openSourceById} onPickFile={onPickFile} />}
+        {sideOpen && <Splitter side="left" onResize={x => setSideW(clamp(x, 150, 420))} />}
         <main className="reader" id="reader">
           {!opened && <div className="empty">从左侧打开一个示例文件，或导入你自己的 EPUB / PDF。选中正文后，菜单里可以 提问、摘要、翻译、概念抽取，也可以 高亮、下划线、记笔记、收藏。</div>}
           {opened && <ReaderToolbar api={isPdf ? null : readerApi} isPdf={!!isPdf} fontSize={fontSize} pdfScale={pdfScale} flow={flow} loc={loc}
             onFont={d => { const f = fontSize + d; setFontSize(f); apiRef.current?.setFontSize(f) }}
-            onPdfScale={f => setPdfScale(s => Math.max(0.6, Math.min(3, s * f)))}
+            onPdfScale={f => setPdfScale(s => clamp(s * f, 0.6, 3))}
             onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }} />}
-          {opened && !isPdf && <EpubReader file={opened.file} annotations={[...annotations, ...favOutlines]} onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
-            onRelocate={setLoc} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady} />}
-          {opened && isPdf && <PdfReader file={opened.file} onSelect={s => { setSel(s); setMenuVisible(true); refresh() }} onReady={api => { const merged = { ...(apiRef.current ?? ({} as ReaderApi)), setPdfScale: (s: number) => api.setPdfScale(s) } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
+          {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi}
+            onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
+            onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady} />}
+          {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns}
+            onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
+            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)) } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
         </main>
-        <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft} favorites={favorites}
+        {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}
+        {panelOpen && <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft} favorites={favorites}
           onSaveNote={onSaveNote} onUpdateNote={async (id, text) => { await updateAnnotationNote(id, text); setAnnotations(a => a.map(x => x.id === id ? { ...x, note: text } : x)) }}
-          onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation} onDeleteFavorite={onDeleteFavorite} onGoToFavorite={onGoToFavorite} />
+          onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation} onDeleteFavorite={onDeleteFavorite} onGoToFavorite={onGoToFavorite} />}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
     </div>

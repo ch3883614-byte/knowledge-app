@@ -41,8 +41,13 @@ foliate-view{display:block;height:100%}
 .selbox{background:#FFF6EF;border:1px solid #F0D9C6;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.6;margin-bottom:10px}
 .selbox .anchor{display:block;color:var(--sub);font-size:11px}
 .run{margin-bottom:14px}
-.run .q{font-weight:600;margin-bottom:6px}
-.run .txt{white-space:pre-wrap;font-family:inherit;line-height:1.8;font-size:13.5px;background:var(--bg2);border-radius:8px;padding:10px 12px}
+.run .q{font-weight:600;margin-bottom:6px;background:#EEF3FB;border-radius:10px;padding:8px 12px;line-height:1.6}
+.run .txt.md{white-space:pre-wrap;font-family:inherit;line-height:1.8;font-size:13.5px;background:var(--bg2);border-radius:8px;padding:10px 12px}
+.run .txt strong{font-weight:700}
+.run .txt code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:#E9EBEF;padding:0 4px;border-radius:4px}
+.run .md-h{font-weight:700;margin:6px 0 2px}
+.run .md-li{padding-left:.2em}
+.run .md-gap{height:.6em}
 .caret{color:var(--accent)}
 .err{color:#b42318;font-size:12px;margin-top:6px}
 .graph-list ul{list-style:none;margin:6px 0}
@@ -64,6 +69,19 @@ foliate-view{display:block;height:100%}
 .pdfPage canvas{display:block}
 .pdfPage .textLayer{position:absolute;inset:0}
 .pdfPage .textLayer span{color:transparent;cursor:text}
+.pdfPage .textLayer span.ks-hl{background:rgba(255,226,138,.55);border-radius:2px}
+.pdfPage .textLayer span.ks-ul{box-shadow:inset 0 -2px 0 #D4875A}
+/* 可拖动分割线与面板收起 */
+.app{grid-template-columns:var(--side-w,220px) 6px 1fr 6px var(--panel-w,400px)}
+.app.noSide{grid-template-columns:0 0 1fr 6px var(--panel-w,400px)}
+.app.noPanel{grid-template-columns:var(--side-w,220px) 6px 1fr 0 0}
+.app.noSide.noPanel{grid-template-columns:0 0 1fr 0 0}
+.splitter{cursor:col-resize;background:transparent;position:relative;z-index:5}
+.splitter:hover,.splitter.on{background:#F0D9C6}
+.side{min-width:0}
+.panel{min-width:0}
+.topbar .tog{border:1px solid #4a5568;background:transparent;color:#fff;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer}
+.topbar .tog:hover{background:#2b3648}
 /* 阅读器工具条 */
 .rtoolbar{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);background:#fff;flex:none}
 .rtoolbar .toc{max-width:260px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12px;background:#fff}

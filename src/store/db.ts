@@ -12,7 +12,29 @@ export async function getDb() {
   const SQL = await initSqlJs({ locateFile: () => wasmUrl })
   db = new SQL.Database()
   db.run(schema)
+  migrate()
   return db
+}
+
+/** 旧版本数据库补列（已存在则忽略） */
+function migrate() {
+  const cols = ['last_cfi']
+  for (const c of cols) {
+    try { db.run(`ALTER TABLE sources ADD COLUMN ${c} TEXT`) } catch { /* 已存在 */ }
+  }
+}
+
+export async function updateSourceLocation(id: string, cfi: string) {
+  const d = await getDb()
+  try { d.run('UPDATE sources SET last_cfi=? WHERE id=?', [cfi, id]); scheduleSave() } catch { /* 旧库未迁移 */ }
+}
+
+export async function getSourceLocation(id: string): Promise<string | null> {
+  const d = await getDb()
+  try {
+    const r = d.exec('SELECT last_cfi FROM sources WHERE id=?', [id])
+    return r[0]?.values[0]?.[0] ?? null
+  } catch { return null }
 }
 
 const now = () => new Date().toISOString()
@@ -104,6 +126,7 @@ export async function importDb(bytes: Uint8Array) {
   const SQL = await initSqlJs({ locateFile: () => wasmUrl })
   db = new SQL.Database(bytes)
   db.run(schema) // 补齐可能缺失的表
+  migrate()
   void d
 }
 

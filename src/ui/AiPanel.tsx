@@ -1,7 +1,7 @@
 // AI 面板：对话 / 摘要 / 翻译 / 概念抽取 / 笔记。全部流式输出；结果写入 SQLite。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { streamChat, detectMode, DEFAULT_MODEL } from '../ai/client'
-import { askPrompt, summaryPrompt, translatePrompt, extractPrompt } from '../ai/prompts'
+import { askPrompt, summaryPrompt, translatePrompt, extractPrompt, translationTargetFor } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
 import { addAnchor, saveQA, saveExtraction, logOp } from '../store/db'
 import type { AnnotationRecord, FavoriteRecord, SelectionInfo, Source } from '../types'
@@ -25,6 +25,27 @@ interface Props {
 }
 
 interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph }
+
+/** 轻量 Markdown 渲染：**粗体**、*斜体*、`代码`、# 标题、- / 1. 列表、空行分段 */
+function inline(s: string): ReactNode[] {
+  return s.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`)/g).map((p, i) =>
+    p.startsWith('**') && p.endsWith('**') ? <strong key={i}>{p.slice(2, -2)}</strong>
+      : p.startsWith('`') && p.endsWith('`') ? <code key={i}>{p.slice(1, -1)}</code>
+      : p)
+}
+export function renderMd(text: string): ReactNode[] {
+  const out: ReactNode[] = []
+  text.split('\n').forEach((raw, i) => {
+    const line = raw.trimEnd()
+    const h = /^#{1,4}\s+(.*)$/.exec(line)
+    if (h) { out.push(<div key={i} className="md-h">{inline(h[1])}</div>); return }
+    const li = /^\s*(?:[-*•]|\d+[.、)])\s+(.*)$/.exec(line)
+    if (li) { out.push(<div key={i} className="md-li">• {inline(li[1])}</div>); return }
+    if (line.trim() === '') { out.push(<div key={i} className="md-gap" />); return }
+    out.push(<div key={i} className="md-p">{inline(line)}</div>)
+  })
+  return out
+}
 
 export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, favorites, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, onDeleteFavorite, onGoToFavorite }: Props) {
   const [tab, setTab] = useState<Tab>('ask')
@@ -58,12 +79,13 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
   const run = async (t: Tab, question?: string) => {
     if (t !== 'ask' && !sel) { pushHint('请先在正文中选中一段文字，再使用这个功能。'); return }
     const text = sel?.text ?? ''
-    const messages = t === 'ask' ? askPrompt({ selectedText: text }, question ?? input)
+    const q = t === 'ask' ? (question ?? input) : undefined
+    const messages = t === 'ask' ? askPrompt({ selectedText: text }, q ?? '')
       : t === 'summary' ? summaryPrompt({ selectedText: text })
-      : t === 'translate' ? translatePrompt({ selectedText: text })
+      : t === 'translate' ? translatePrompt({ selectedText: text, targetLanguage: translationTargetFor(text) })
       : extractPrompt({ selectedText: text })
     const id = runs.length
-    setRuns(r => [...r, { tab: t, question, text: '', done: false }])
+    setRuns(r => [...r, { tab: t, question: q, text: '', done: false }])
     setBusy(true)
     const ctrl = new AbortController()
     abortRef.current = ctrl
@@ -73,7 +95,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
     try {
       const full = await streamChat(messages, { mode, apiKey, model, json: t === 'graph', signal: ctrl.signal, onDelta: d => setRuns(r => r.map((x, i) => i === id ? { ...x, text: x.text + d } : x)) })
       const ms = Math.round(performance.now() - t0)
-      if (t === 'ask') await saveQA(anchorId, question ?? input, full, model, mode)
+      if (t === 'ask') await saveQA(anchorId, q ?? '', full, model, mode)
       if (t === 'summary' || t === 'translate') await saveExtraction(anchorId, t, JSON.stringify({ text: full }))
       if (t === 'graph') {
         try {
@@ -157,7 +179,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
                 <ul>{r.graph.concepts.map((c, j) => <li key={j}><b>{c.name}</b><span className="rel">{c.relation}</span><span className="yr">{c.year}</span><span className="src">{c.origin}</span></li>)}</ul>
                 <div className="ok">✓ 结构化校验通过，{r.graph.concepts.length} 个概念已记录</div>
               </div>
-            ) : (r.text || !r.done) ? <pre className="txt">{r.text}{!r.done && <span className="caret">▍</span>}</pre> : null}
+            ) : (r.text || !r.done) ? <div className="txt md">{renderMd(r.text)}{!r.done && <span className="caret">▍</span>}</div> : null}
             {r.error && <div className="err">{r.error}</div>}
           </div>
         ))}

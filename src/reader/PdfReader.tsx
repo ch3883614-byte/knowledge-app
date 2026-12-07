@@ -1,49 +1,96 @@
-// PDF 阅读器：pdf.js 渲染 + 文本层（支持选中）。同时暴露文本抽取结果供日文竖排专项验证。
-import { useEffect, useRef, useState } from 'react'
+// PDF 阅读器：pdf.js 渲染 + 文本层（支持选中）。
+// - 高分屏：画布按 devicePixelRatio 放大并用 transform 缩放，文本层按 viewport 定位，两者对齐
+// - 标注：以「页码 + 字符偏移范围」记录高亮/下划线，重开时按文本层重新套用
+import { useEffect, useRef } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import type { SelectionInfo } from '../types'
+import type { AnnotationRecord, SelectionInfo } from '../types'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
-// pdf_viewer.mjs 在导入时读取 globalThis.pdfjsLib
 ;(globalThis as any).pdfjsLib = pdfjs
 const viewerPromise = import('pdfjs-dist/web/pdf_viewer.mjs')
 
 interface Props {
   file: File
+  scale: number
+  annotations: AnnotationRecord[]
   onSelect: (sel: SelectionInfo) => void
-  onReady: (api: { setPdfScale: (s: number) => void; getPdfScale: () => number }) => void
+  onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void }) => void
   maxPages?: number
 }
 
-export default function PdfReader({ file, onSelect, onReady, maxPages = 20 }: Props) {
+export const PDF_HL_CLASS = 'ks-hl', PDF_UL_CLASS = 'ks-ul'
+
+/** 把 "pdf:page:N:start-end" 解析为页码与偏移 */
+export function parsePdfAnchor(cfi: string) {
+  const m = /^pdf:page:(\d+):(\d+)-(\d+)$/.exec(cfi || '')
+  return m ? { page: Number(m[1]), start: Number(m[2]), end: Number(m[3]) } : null
+}
+
+export default function PdfReader({ file, scale, annotations, onSelect, onReady, maxPages = 20 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const cbRef = useRef(onSelect)
-  cbRef.current = onSelect
-  const [scale, setScale] = useState(1.4)
-  const readyRef = useRef(onReady)
-  readyRef.current = onReady
-  useEffect(() => { readyRef.current({ setPdfScale: (s: number) => setScale(Math.max(0.6, Math.min(3, s))), getPdfScale: () => scale }) }, [scale])
+  const cbRef = useRef({ onSelect, onReady })
+  cbRef.current = { onSelect, onReady }
+  const annRef = useRef(annotations)
+  annRef.current = annotations
+  const scrollRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
     const host = hostRef.current!
     host.innerHTML = ''
-    const docRef: { current: any } = { current: null }
+    host.scrollTop = scrollRef.current
+
+    const clearMarks = () => host.querySelectorAll(`.${PDF_HL_CLASS}, .${PDF_UL_CLASS}`).forEach(el => el.classList.remove(PDF_HL_CLASS, PDF_UL_CLASS))
+
+    const applyAnnotations = (list: AnnotationRecord[]) => {
+      clearMarks()
+      for (const a of list) {
+        const p = parsePdfAnchor(a.cfi)
+        if (!p) continue
+        const pageEl = host.querySelector(`.pdfPage[data-page="${p.page}"]`)
+        const spans = pageEl ? [...pageEl.querySelectorAll('.textLayer span')] : []
+        let pos = 0
+        const cls = a.style === 'underline' ? PDF_UL_CLASS : PDF_HL_CLASS
+        for (const s of spans as HTMLElement[]) {
+          const len = (s.textContent || '').length
+          const sStart = pos, sEnd = pos + len
+          if (sEnd > p.start && sStart < p.end && len > 0) s.classList.add(cls)
+          pos = sEnd
+        }
+      }
+    }
+
+    // 根据当前选区计算「页码 + 偏移范围」
+    const getSelectionAnchor = (): SelectionInfo['anchor'] | null => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed) return null
+      const node = sel.anchorNode as Node | null
+      const span = node?.parentElement?.closest('.textLayer span') as HTMLElement | null
+      const pageEl = node?.parentElement?.closest('.pdfPage') as HTMLElement | null
+      if (!span || !pageEl) return null
+      const spans = [...pageEl.querySelectorAll('.textLayer span')] as HTMLElement[]
+      const base = spans.indexOf(span)
+      if (base < 0) return null
+      let start = spans.slice(0, base).reduce((n, s) => n + (s.textContent || '').length, 0)
+      if (span.firstChild && sel.anchorNode === span.firstChild) start += sel.anchorOffset
+      // 结束位置：以选区 toString 的长度为准
+      const len = sel.toString().replace(/\s+/g, ' ').length
+      return { anchor_type: 'page', value: `pdf:page:${pageEl.dataset.page}:${start}-${start + Math.max(1, len)}` }
+    }
 
     ;(async () => {
       const { TextLayerBuilder } = await viewerPromise
       const buf = await file.arrayBuffer()
       const pdf = await pdfjs.getDocument({ data: buf, cMapUrl: '/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdfjs/standard_fonts/' }).promise
-      docRef.current = pdf
       if (cancelled) return
-      // 供测试：读取某页文本项（含坐标），用于判断竖排文字的抽取顺序
       window.__pdfTextItems = async (pageNo: number) => {
         const page = await pdf.getPage(pageNo)
         const tc = await page.getTextContent()
         return tc.items.map((it: any) => ({ str: it.str, transform: it.transform }))
       }
+      const dpr = window.devicePixelRatio || 1
       const n = Math.min(pdf.numPages, maxPages)
       for (let i = 1; i <= n && !cancelled; i++) {
         const page = await pdf.getPage(i)
@@ -54,24 +101,26 @@ export default function PdfReader({ file, onSelect, onReady, maxPages = 20 }: Pr
         pageEl.style.width = `${viewport.width}px`
         pageEl.style.height = `${viewport.height}px`
         const canvas = document.createElement('canvas')
-        canvas.width = viewport.width * devicePixelRatio
-        canvas.height = viewport.height * devicePixelRatio
+        canvas.width = Math.floor(viewport.width * dpr)
+        canvas.height = Math.floor(viewport.height * dpr)
         canvas.style.width = '100%'
         canvas.style.height = '100%'
         pageEl.appendChild(canvas)
         host.appendChild(pageEl)
-        await page.render({ canvas, viewport } as any).promise
-        // 文本层：由 pdf_viewer 的 TextLayerBuilder 生成，支持真实选中
+        const ctx = canvas.getContext('2d')!
+        await page.render({ canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined } as any).promise
         const tl = new TextLayerBuilder({ pdfPage: page })
         tl.div.className = 'textLayer'
         tl.div.dataset.page = String(i)
-        // 文本层的字号按这两个变量换算；不设置会导致选区与正文错位
         tl.div.style.setProperty('--scale-factor', String(viewport.scale))
         tl.div.style.setProperty('--total-scale-factor', String(viewport.scale))
         pageEl.appendChild(tl.div)
         await tl.render({ viewport, images: null } as any)
       }
-      if (!cancelled) window.__pdfReady = true
+      if (cancelled) return
+      applyAnnotations(annRef.current)
+      cbRef.current.onReady({ getSelectionAnchor, applyAnnotations })
+      window.__pdfReady = true
     })().catch(err => console.error('打开 PDF 失败', err))
 
     const onUp = () => {
@@ -79,15 +128,18 @@ export default function PdfReader({ file, onSelect, onReady, maxPages = 20 }: Pr
       if (!sel || sel.isCollapsed) return
       const text = sel.toString().replace(/\s+/g, ' ').trim()
       if (!text || text.length < 2) return
-      const node = sel.anchorNode
-      const pageEl = node?.parentElement?.closest('.pdfPage') as HTMLElement | null
-      const pageNo = pageEl?.dataset.page ?? '1'
       const rect = sel.getRangeAt(0).getBoundingClientRect()
-      cbRef.current({ text, anchor: { anchor_type: 'page', value: `page:${pageNo}` }, menuX: rect.right, menuY: rect.bottom + 8 })
+      const anchor = getSelectionAnchor() ?? { anchor_type: 'page' as const, value: 'page:1' }
+      cbRef.current.onSelect({ text, anchor, menuX: rect.right, menuY: rect.bottom + 8 })
     }
     host.addEventListener('pointerup', onUp)
-    return () => { cancelled = true; host.removeEventListener('pointerup', onUp); window.__pdfTextItems = undefined; (window as any).__pdfReady = false }
+    const onScroll = () => { scrollRef.current = host.scrollTop }
+    host.addEventListener('scroll', onScroll)
+    return () => { cancelled = true; host.removeEventListener('pointerup', onUp); host.removeEventListener('scroll', onScroll); window.__pdfTextItems = undefined; window.__pdfReady = false }
   }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 标注变化时重绘（同一次打开内）
+  useEffect(() => { (window as any).__pdfApplyAnn?.(annotations) }, [annotations])
 
   return <div className="reader-host pdf-host" ref={hostRef} />
 }

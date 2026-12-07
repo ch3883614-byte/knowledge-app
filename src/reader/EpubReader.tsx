@@ -11,6 +11,7 @@ export const UNDERLINE_COLOR = '#D4875A'
 interface Props {
   file: File
   annotations: AnnotationRecord[]
+  initialCfi?: string | null
   onSelect: (sel: SelectionInfo) => void
   onRelocate?: (loc: LocationInfo) => void
   onAnnotationClick?: (cfi: string) => void
@@ -27,7 +28,7 @@ const cssFor = (size: number) => `
   img, svg, video { max-width: 100% !important; height: auto !important; }
 `
 
-export default function EpubReader({ file, annotations, onSelect, onRelocate, onAnnotationClick, onReady }: Props) {
+export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick })
   cbRef.current = { onSelect, onRelocate, onAnnotationClick }
@@ -41,6 +42,19 @@ export default function EpubReader({ file, annotations, onSelect, onRelocate, on
     view.setAttribute('flow', 'scrolled')
     host.appendChild(view)
     let fontSize = 17
+    // 滚轮策略：翻页模式下滚轮翻页；滚动模式滚到底/顶后自动进入下一章/上一章
+    let lastTurn = 0
+    const wheelHandler = (e: WheelEvent) => {
+      const r = view.renderer
+      if (!r) return
+      const paginated = r.getAttribute('flow') === 'paginated'
+      if (paginated) { e.preventDefault(); if (Date.now() - lastTurn < 350) return; lastTurn = Date.now(); if (e.deltaY > 0 || e.deltaX > 0) view.goRight?.(); else view.goLeft?.(); return }
+      if (Date.now() - lastTurn < 1200) return
+      const atBottom = r.start + r.size >= r.viewSize - 4
+      const atTop = r.start <= 4
+      if (e.deltaY > 0 && atBottom) { lastTurn = Date.now(); view.goRight?.() }
+      else if (e.deltaY < 0 && atTop) { lastTurn = Date.now(); view.goLeft?.() }
+    }
 
     const drawAnnotation = (detail: any) => {
       const annotation = detail.annotation || {}
@@ -75,7 +89,11 @@ export default function EpubReader({ file, annotations, onSelect, onRelocate, on
         try { cfi = view.getCFI(index, range) } catch (e) { console.warn('CFI 生成失败', e) }
         cbRef.current.onSelect({ text, anchor: { anchor_type: 'cfi', value: cfi }, menuX, menuY })
       })
+      // 滚轮：翻页模式下滚轮翻页；滚动模式滚到底/顶后自动进入下一章/上一章
+      doc.addEventListener('wheel', wheelHandler, { passive: false })
     }
+    // 鼠标在章节下方空白处（iframe 之外）时，滚轮事件只会到达外层，这里再挂一份
+    view.addEventListener('wheel', wheelHandler, { passive: false })
 
     view.addEventListener('relocate', (e: any) => {
       const d = e.detail || {}
@@ -116,7 +134,7 @@ export default function EpubReader({ file, annotations, onSelect, onRelocate, on
       view.renderer?.setAttribute('flow', 'scrolled')
       view.renderer?.setStyles?.(cssFor(fontSize))
       view.renderer?.addEventListener('load', (e: any) => attachDoc(e.detail?.doc, e.detail?.index))
-      try { await view.renderer.next() } catch (e) { console.warn('初始定位失败', e) }
+      try { if (initialCfi) await view.init({ lastLocation: initialCfi, showTextStart: false }); else await view.renderer.next() } catch (e) { console.warn('初始定位失败', e) }
       const contents = view.renderer?.getContents?.() ?? []
       contents.forEach((c: any) => attachDoc(c.doc, c.index))
       // 目录（展开两级）
@@ -132,6 +150,7 @@ export default function EpubReader({ file, annotations, onSelect, onRelocate, on
     return () => {
       cancelled = true
       document.removeEventListener('keydown', onKey)
+      try { view.close?.() } catch { /* 渲染器可能尚未就绪 */ }
       view.remove()
     }
   }, [file]) // eslint-disable-line react-hooks/exhaustive-deps
