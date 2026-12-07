@@ -196,7 +196,7 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand">个人知识系统</span>
-        <span className="tag">v0.4 预览版</span>
+        <span className="tag">v0.4.1 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <nav className="stats">

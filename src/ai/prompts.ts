@@ -6,6 +6,7 @@ export interface PromptInput {
   chapterMemory?: string // 章节记忆（Markdown 摘要）；阶段 0 暂为空
   contextExcerpt?: string // 前后若干段，设上限
   targetLanguage?: string
+  sourceLanguage?: string // 识别出的源语言（提示用）
 }
 
 const SYSTEM_BASE = '你是一位人文社科领域的阅读助手，用中文回答，表述准确、克制，避免空话。' +
@@ -22,13 +23,35 @@ export function summaryPrompt(input: PromptInput): ChatMessage[] {
 }
 
 export function translatePrompt(input: PromptInput): ChatMessage[] {
+  const src = input.sourceLanguage ? `（这是${input.sourceLanguage}文本）` : ''
   return [{ role: 'system', content: '你是严谨的学术翻译，保留术语的准确性，只输出译文，不要解释。' },
-    { role: 'user', content: `将以下文本翻译成${input.targetLanguage ?? '中文'}，只输出译文：\n\n「${input.selectedText}」` }]
+    { role: 'user', content: `请将以下文本${src}翻译成${input.targetLanguage ?? '中文'}，只输出译文：\n\n「${input.selectedText}」` }]
 }
 
-/** 翻译方向：含中日韩文字 → 译成英文；否则 → 译成中文 */
-export function translationTargetFor(text: string): string {
-  return /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(text) ? '英文' : '中文'
+export type TranslatePref = 'auto' | '中文' | '英文'
+
+/** 识别文字系统：中文 / 日文 / 韩文 / 俄文 / 拉丁字母 / 其他 */
+export function detectScript(text: string): 'zh' | 'ja' | 'ko' | 'ru' | 'latin' | 'other' {
+  const t = text.replace(/\s+/g, '')
+  if (/[\u3040-\u30ff]/.test(t)) return 'ja'                       // 假名 → 日文
+  if (/[\uac00-\ud7af]/.test(t)) return 'ko'                       // 谚文 → 韩文
+  if (/[\u0400-\u04ff]/.test(t)) return 'ru'                       // 西里尔 → 俄文等
+  if (/[\u3400-\u9fff]/.test(t)) return 'zh'                       // 仅汉字 → 中文
+  if (/[A-Za-z]/.test(t)) return 'latin'                           // 拉丁字母 → 英/德/法/西等
+  return 'other'
+}
+const SCRIPT_LABEL: Record<string, string> = { zh: '中文', ja: '日文', ko: '韩文', ru: '俄文', latin: '外文', other: '外文' }
+
+/**
+ * 翻译方向：
+ * - 自动：中文 → 英文；其他任何语言（日/德/法/俄/韩…）→ 中文
+ * - 手动指定：一律译成所选语言
+ */
+export function translationTargetFor(text: string, pref: TranslatePref = 'auto'): { target: string; source: string } {
+  const script = detectScript(text)
+  const source = SCRIPT_LABEL[script]
+  if (pref && pref !== 'auto') return { target: pref, source }
+  return script === 'zh' ? { target: '英文', source } : { target: '中文', source }
 }
 
 export function extractPrompt(input: PromptInput): ChatMessage[] {

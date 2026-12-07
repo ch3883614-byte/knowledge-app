@@ -1,7 +1,7 @@
 // AI 面板：对话 / 摘要 / 翻译 / 概念抽取 / 笔记。全部流式输出；结果写入 SQLite。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { streamChat, detectMode, DEFAULT_MODEL } from '../ai/client'
-import { askPrompt, summaryPrompt, translatePrompt, extractPrompt, translationTargetFor } from '../ai/prompts'
+import { askPrompt, summaryPrompt, translatePrompt, extractPrompt, translationTargetFor, type TranslatePref } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
 import { addAnchor, saveQA, saveExtraction, logOp } from '../store/db'
 import type { AnnotationRecord, FavoriteRecord, SelectionInfo, Source } from '../types'
@@ -24,7 +24,7 @@ interface Props {
   onGoToFavorite: (f: FavoriteRecord) => void
 }
 
-interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph }
+interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph; direction?: string }
 
 /** 轻量 Markdown 渲染：**粗体**、*斜体*、`代码`、# 标题、- / 1. 列表、空行分段 */
 function inline(s: string): ReactNode[] {
@@ -51,6 +51,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [apiKey, setApiKey] = useState(localStorage.getItem('ks.ai.key') ?? '')
+  const [translatePref, setTranslatePref] = useState<TranslatePref>((localStorage.getItem('ks.translate.target') as TranslatePref) || 'auto')
   const [model] = useState(DEFAULT_MODEL)
   const [runs, setRuns] = useState<Run[]>([])
   const [input, setInput] = useState('')
@@ -80,12 +81,13 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
     if (t !== 'ask' && !sel) { pushHint('请先在正文中选中一段文字，再使用这个功能。'); return }
     const text = sel?.text ?? ''
     const q = t === 'ask' ? (question ?? input) : undefined
+    const dir = t === 'translate' ? translationTargetFor(text, translatePref) : null
     const messages = t === 'ask' ? askPrompt({ selectedText: text }, q ?? '')
       : t === 'summary' ? summaryPrompt({ selectedText: text })
-      : t === 'translate' ? translatePrompt({ selectedText: text, targetLanguage: translationTargetFor(text) })
+      : t === 'translate' ? translatePrompt({ selectedText: text, targetLanguage: dir!.target, sourceLanguage: dir!.source })
       : extractPrompt({ selectedText: text })
     const id = runs.length
-    setRuns(r => [...r, { tab: t, question: q, text: '', done: false }])
+    setRuns(r => [...r, { tab: t, question: q, text: '', done: false, direction: dir ? `${dir.source} → ${dir.target}` : undefined }])
     setBusy(true)
     const ctrl = new AbortController()
     abortRef.current = ctrl
@@ -132,10 +134,15 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
         {mode === 'live' && <input className="key" type="password" placeholder="DeepSeek API 密钥" value={apiKey}
           onChange={e => { setApiKey(e.target.value); localStorage.setItem('ks.ai.key', e.target.value) }} />}
         <button className="tiny" onClick={() => { const m = mode === 'mock' ? 'live' : 'mock'; setMode(m); localStorage.setItem('ks.ai.mode', m) }}>切换为{mode === 'mock' ? '真实调用' : '模拟'}</button>
+        <label className="tpref" title="自动：中文译成英文，其他语言一律译成中文">译为
+          <select id="translateTarget" value={translatePref} onChange={e => { const v = e.target.value as TranslatePref; setTranslatePref(v); localStorage.setItem('ks.translate.target', v) }}>
+            <option value="auto">自动</option><option value="中文">中文</option><option value="英文">英文</option>
+          </select>
+        </label>
       </div>
       <div className="pbody" ref={bodyRef} id="pbody">
         {tab !== 'notes' && tab !== 'favorites' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}
-        {tab !== 'notes' && tab !== 'favorites' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
+        {tab !== 'notes' && tab !== 'favorites' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}{tab === 'translate' && <span className="dir">　翻译方向：{translationTargetFor(sel.text, translatePref).source} → {translationTargetFor(sel.text, translatePref).target}</span>}</span></div>}
         {tab === 'favorites' && (
           <div className="notes" id="favoritesTab">
             <div className="hint">选中正文 → 菜单里点「★ 收藏」。下面是跨书的收藏，点击摘句即可打开所在的书并定位。</div>
@@ -173,6 +180,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
           <div className="run" key={i} data-run={r.tab}>
             {r.hint && <div className="hintbox">{r.hint}</div>}
             {r.question && <div className="q">{r.question}</div>}
+            {r.direction && <div className="dirline">翻译方向：{r.direction}</div>}
             {r.graph ? (
               <div className="graph-list">
                 <div className="center">中心概念：{r.graph.center}</div>

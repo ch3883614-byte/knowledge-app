@@ -193,6 +193,18 @@ async def main():
                 cols.setdefault(x, []).append((y, it['str']))
             lines = [''.join(s for _, s in sorted(v, key=lambda t: -t[0])) for k, v in sorted(cols.items(), key=lambda kv: -kv[0])]
             results['jp_matches_expected'] = lines == JP_COLS
+            # 日文 → 翻译方向应为 日文 → 中文
+            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(spans[Math.min(4,spans.length-1)].firstChild, 1); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
+            await pg.wait_for_timeout(300)
+            if await pg.is_visible('.selmenu'):
+                ext0 = (await pg.evaluate('window.__db.counts()'))['extractions']
+                await pg.click('.selmenu button[data-act="translate"]')
+                for _ in range(200):
+                    if (await pg.evaluate('window.__db.counts()'))['extractions'] >= ext0 + 1: break
+                    await pg.wait_for_timeout(100)
+                await pg.click('#ptabs button[data-tab="translate"]'); await pg.wait_for_timeout(300)
+                results['translate_ja_dir'] = (await pg.text_content('.run .dirline')) or ''
+                results['translate_ja_to_zh'] = '福柯' in ((await pg.text_content('.run .txt')) or '')
             # 英文 PDF → 翻译应译成中文
             await pg.click('[data-sample="sample_en.pdf"]')
             for _ in range(100):
