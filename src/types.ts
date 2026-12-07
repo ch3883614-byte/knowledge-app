@@ -50,12 +50,22 @@ export interface AnnotationRecord {
   id: string
   source_id: string
   cfi: string
-  style: 'highlight' | 'underline'
+  style: 'highlight' | 'underline' | 'outline'  // outline 用于收藏与定位时的临时标示
   color: string
   text_excerpt: string
   note: string
   created_at: string
   updated_at: string
+}
+
+export interface FavoriteRecord {
+  id: string
+  source_id: string
+  source_title: string
+  cfi: string
+  text_excerpt: string
+  note: string
+  created_at: string
 }
 
 export interface ReaderApi {

@@ -45,8 +45,10 @@ export default function EpubReader({ file, annotations, onSelect, onRelocate, on
     const drawAnnotation = (detail: any) => {
       const annotation = detail.annotation || {}
       const isUnderline = annotation.style === 'underline'
-      const color = annotation.color || (isUnderline ? UNDERLINE_COLOR : HIGHLIGHT_COLOR)
+      const isOutline = annotation.style === 'outline'
+      const color = annotation.color || (isUnderline || isOutline ? UNDERLINE_COLOR : HIGHLIGHT_COLOR)
       if (isUnderline) detail.draw(Overlayer.underline, { color })
+      else if (isOutline) detail.draw(Overlayer.outline, { color })
       else detail.draw(Overlayer.highlight, { color })
     }
 

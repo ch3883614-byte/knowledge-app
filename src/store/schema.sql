@@ -50,3 +50,11 @@ CREATE TABLE IF NOT EXISTS annotations (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS favorites (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES sources(id),
+  cfi TEXT NOT NULL,            -- EPUB CFI 或 page:N
+  text_excerpt TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);

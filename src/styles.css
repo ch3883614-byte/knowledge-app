@@ -87,3 +87,11 @@ foliate-view{display:block;height:100%}
 .notes .tiny.danger{color:#b42318}
 .hintbox{background:#FFF6EF;border:1px solid #F0D9C6;color:#7a4a1f;border-radius:8px;padding:8px 10px;font-size:12.5px}
 .notes .muted{color:var(--sub);font-size:12px}
+/* 收藏 */
+.selmenu button.fav{color:#B7791F;font-weight:600}
+.notes .badge.fav{background:#FBEBCF;color:#8a5a00}
+.notes .srcTitle{font-weight:600;font-size:12.5px}
+.notes .when{margin-left:auto;color:var(--sub);font-size:11px}
+.notes .favText{margin:6px 0;padding:8px 10px;background:#FFF9EE;border-radius:8px;line-height:1.7;cursor:pointer;border-left:3px solid #D4875A}
+.notes .favText:hover{background:#FFF1DA}
+.side button.item.file{width:100%;text-align:left;border:1px dashed var(--line);background:#fff;color:var(--blue);cursor:pointer;font-size:13px}

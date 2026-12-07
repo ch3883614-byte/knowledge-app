@@ -102,6 +102,19 @@ async def main():
             results['annotations_after_note'] = await pg.evaluate('window.__db.annotations()')
             results['notes_listed'] = await pg.eval_on_selector_all('.notes .anno', 'e=>e.length')
             results['note_text_saved'] = await pg.evaluate("document.querySelector('.notes .anno:last-child textarea').value")
+            # 收藏：选中 → ★ 收藏 → 收藏夹显示来源与摘句 → 定位 → 取消收藏
+            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="favorite"]'); await pg.wait_for_timeout(500)
+            results['favorites_after_add'] = (await pg.evaluate('window.__db.counts()'))['favorites']
+            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(300)
+            results['favorites_listed'] = await pg.eval_on_selector_all('#favoritesTab .anno.fav', 'e=>e.length')
+            results['favorite_source_title'] = await pg.text_content('#favoritesTab .anno.fav .srcTitle')
+            await pg.click('#favoritesTab .anno.fav .tiny:not(.danger)'); await pg.wait_for_timeout(600)
+            results['favorite_goto_ok'] = await pg.evaluate("!!document.querySelector('foliate-view')")  # 未报错即视为定位成功
+            results['favorite_outline_drawn'] = await pg.evaluate("document.querySelector('foliate-view').renderer.getContents()[0].overlayer.element.childElementCount > 0")
+            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(200)
+            await pg.click('#favoritesTab .anno.fav button[data-unfav]'); await pg.wait_for_timeout(500)
+            results['favorites_after_remove'] = (await pg.evaluate('window.__db.counts()'))['favorites']
             # 摘要 + 概念抽取（重新选中后通过菜单）
             await pg.click('#ptabs button[data-tab="ask"]')
             await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)

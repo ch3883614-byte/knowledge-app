@@ -4,9 +4,9 @@ import { streamChat, detectMode, DEFAULT_MODEL } from '../ai/client'
 import { askPrompt, summaryPrompt, translatePrompt, extractPrompt } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
 import { addAnchor, saveQA, saveExtraction, logOp } from '../store/db'
-import type { AnnotationRecord, SelectionInfo, Source } from '../types'
+import type { AnnotationRecord, FavoriteRecord, SelectionInfo, Source } from '../types'
 
-type Tab = 'ask' | 'summary' | 'translate' | 'graph' | 'notes'
+type Tab = 'ask' | 'summary' | 'translate' | 'graph' | 'notes' | 'favorites'
 
 interface Props {
   source: Source | null
@@ -15,15 +15,18 @@ interface Props {
   annotations: AnnotationRecord[]
   activeAnnotationId: string | null
   noteDraft: SelectionInfo | null
+  favorites: FavoriteRecord[]
   onSaveNote: (text: string) => void
   onUpdateNote: (id: string, text: string) => void
   onDeleteAnnotation: (id: string) => void
   onGoToAnnotation: (a: AnnotationRecord) => void
+  onDeleteFavorite: (id: string) => void
+  onGoToFavorite: (f: FavoriteRecord) => void
 }
 
 interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph }
 
-export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation }: Props) {
+export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, favorites, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, onDeleteFavorite, onGoToFavorite }: Props) {
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [apiKey, setApiKey] = useState(localStorage.getItem('ks.ai.key') ?? '')
@@ -96,9 +99,9 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
   return (
     <aside className="panel">
       <div className="ptabs" id="ptabs">
-        {(['ask', 'summary', 'translate', 'graph', 'notes'] as Tab[]).map(t => (
+        {(['ask', 'summary', 'translate', 'graph', 'notes', 'favorites'] as Tab[]).map(t => (
           <button key={t} data-tab={t} className={tab === t ? 'on' : ''} onClick={() => onTab(t)}>
-            {{ ask: '对话', summary: '摘要', translate: '翻译', graph: '概念', notes: `笔记${annotations.length ? ' ' + annotations.length : ''}` }[t]}
+            {{ ask: '对话', summary: '摘要', translate: '翻译', graph: '概念', notes: `笔记${annotations.length ? ' ' + annotations.length : ''}`, favorites: `收藏${favorites.length ? ' ' + favorites.length : ''}` }[t]}
           </button>
         ))}
       </div>
@@ -109,8 +112,21 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
         <button className="tiny" onClick={() => { const m = mode === 'mock' ? 'live' : 'mock'; setMode(m); localStorage.setItem('ks.ai.mode', m) }}>切换为{mode === 'mock' ? '真实调用' : '模拟'}</button>
       </div>
       <div className="pbody" ref={bodyRef} id="pbody">
-        {tab !== 'notes' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}
-        {tab !== 'notes' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
+        {tab !== 'notes' && tab !== 'favorites' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}
+        {tab !== 'notes' && tab !== 'favorites' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
+        {tab === 'favorites' && (
+          <div className="notes" id="favoritesTab">
+            <div className="hint">选中正文 → 菜单里点「★ 收藏」。下面是跨书的收藏，点击摘句即可打开所在的书并定位。</div>
+            {favorites.length === 0 && <div className="muted">还没有收藏</div>}
+            {favorites.map(f => (
+              <div key={f.id} className="anno fav" data-fav={f.id}>
+                <div className="annoHead"><span className="badge fav">★ 收藏</span><span className="srcTitle" title={f.source_title}>{f.source_title.startsWith('《') ? f.source_title : `《${f.source_title}》`}</span><span className="when">{f.created_at.slice(0, 10)}</span></div>
+                <div className="excerpt favText" onClick={() => onGoToFavorite(f)}>{f.text_excerpt}</div>
+                <div className="annoOps"><button className="tiny" onClick={() => onGoToFavorite(f)}>定位</button><button className="tiny danger" data-unfav={f.id} onClick={() => onDeleteFavorite(f.id)}>取消收藏</button></div>
+              </div>
+            ))}
+          </div>
+        )}
         {tab === 'notes' && (
           <div className="notes" id="notesTab">
             {noteDraft && (

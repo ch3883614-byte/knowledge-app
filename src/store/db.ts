@@ -3,7 +3,7 @@
 import initSqlJs from 'sql.js'
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url'
 import schema from './schema.sql?raw'
-import type { QARecord, Source, Anchor, ExtractionRecord, AnnotationRecord } from '../types'
+import type { QARecord, Source, Anchor, ExtractionRecord, AnnotationRecord, FavoriteRecord } from '../types'
 
 let db: any = null
 
@@ -63,7 +63,7 @@ export async function logOp(kind: string, model: string, mode: string, ms: numbe
 export async function counts(): Promise<Record<string, number>> {
   const d = await getDb()
   const out: Record<string, number> = {}
-  for (const t of ['sources', 'anchors', 'qa', 'extractions', 'ai_ops', 'annotations']) {
+  for (const t of ['sources', 'anchors', 'qa', 'extractions', 'ai_ops', 'annotations', 'favorites']) {
     const r = d.exec(`SELECT COUNT(*) AS n FROM ${t}`)
     out[t] = r[0]?.values[0]?.[0] ?? 0
   }
@@ -135,6 +135,35 @@ export async function deleteAnnotationRow(id: string) {
   const d = await getDb()
   d.run('DELETE FROM annotations WHERE id=?', [id])
   scheduleSave()
+}
+
+/* ---------- 收藏夹 ---------- */
+export async function addFavorite(sourceId: string, cfi: string, excerpt: string): Promise<string> {
+  const d = await getDb()
+  const id = uid()
+  d.run('INSERT INTO favorites (id,source_id,cfi,text_excerpt,note,created_at) VALUES (?,?,?,?,?,?)', [id, sourceId, cfi, excerpt, '', now()])
+  scheduleSave()
+  return id
+}
+
+export async function listFavorites(): Promise<FavoriteRecord[]> {
+  const d = await getDb()
+  const r = d.exec('SELECT f.id, f.source_id, s.title, f.cfi, f.text_excerpt, f.note, f.created_at FROM favorites f LEFT JOIN sources s ON s.id = f.source_id ORDER BY f.created_at DESC')
+  if (!r[0]) return []
+  return r[0].values.map((v: any[]) => ({ id: v[0], source_id: v[1], source_title: v[2] ?? '（来源已删除）', cfi: v[3], text_excerpt: v[4], note: v[5] ?? '', created_at: v[6] }))
+}
+
+export async function deleteFavoriteRow(id: string) {
+  const d = await getDb()
+  d.run('DELETE FROM favorites WHERE id=?', [id])
+  scheduleSave()
+}
+
+export async function favoritesForSource(sourceId: string): Promise<FavoriteRecord[]> {
+  const d = await getDb()
+  const r = d.exec('SELECT id, cfi, text_excerpt, created_at FROM favorites WHERE source_id=? ORDER BY created_at', [sourceId])
+  if (!r[0]) return []
+  return r[0].values.map((v: any[]) => ({ id: v[0], source_id: sourceId, source_title: '', cfi: v[1], text_excerpt: v[2], note: '', created_at: v[3] }))
 }
 
 /* ---------- 持久化：每次写入后稍后把数据库写到数据文件夹 ---------- */
