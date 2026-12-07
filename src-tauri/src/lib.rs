@@ -5,7 +5,7 @@
 
 use futures_util::StreamExt;
 use serde::Serialize;
-use tauri::ipc::Channel;
+use tauri::{ipc::Channel, Manager};
 
 #[derive(Clone, Serialize)]
 struct Delta {
@@ -32,7 +32,7 @@ async fn ask_deepseek(
     }
 
     let client = reqwest::Client::new();
-    let mut resp = client
+    let resp = client
         .post("https://api.deepseek.com/chat/completions")
         .bearer_auth(api_key)
         .json(&body)
@@ -99,7 +99,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::command![
+        .invoke_handler(tauri::generate_handler![
             ask_deepseek,
             read_file_bytes,
             app_data_dir
