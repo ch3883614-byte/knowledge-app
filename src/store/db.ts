@@ -292,6 +292,45 @@ export async function classifiedItems(): Promise<ClassifiedItem[]> {
   return out
 }
 
+/* ---------- 全局概念图谱：汇总历次抽取与概念库 ---------- */
+export interface GlobalNode { id: string; name: string; year: string; origin: string; degree: number; centers: number; sources: string[] }
+export interface GlobalEdge { a: string; b: string; relation: string; strength: number; origin: string; source: string }
+export async function globalConceptGraph(): Promise<{ nodes: GlobalNode[]; edges: GlobalEdge[] }> {
+  const d = await getDb()
+  const nodes = new Map<string, GlobalNode>(), edges = new Map<string, GlobalEdge>()
+  const title = (anchorId: string | null) => { if (!anchorId) return ''; const r = d.exec('SELECT s.title FROM anchors a JOIN sources s ON s.id=a.source_id WHERE a.id=?', [anchorId]); return r[0]?.values[0]?.[0] ?? '' }
+  const ensure = (name: string, year = '', origin = '', source = ''): GlobalNode => {
+    let n = nodes.get(name)
+    if (!n) { n = { id: name, name, year, origin, degree: 0, centers: 0, sources: [] }; nodes.set(name, n) }
+    if (!n.year && year) n.year = year
+    if (!n.origin && origin) n.origin = origin
+    if (source && !n.sources.includes(source)) n.sources.push(source)
+    return n
+  }
+  const link = (a: string, b: string, relation: string, strength: number, origin: string, source: string) => {
+    if (!a || !b || a === b) return
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`
+    const prev = edges.get(key)
+    if (!prev) edges.set(key, { a, b, relation, strength, origin, source })
+    else if (strength > prev.strength) edges.set(key, { ...prev, relation, strength, origin: origin || prev.origin })
+    ensure(a).degree++; ensure(b).degree++
+  }
+  // 1) 历次抽取结果（含未存入概念库的）
+  for (const v of d.exec("SELECT json, anchor_id FROM extractions WHERE kind='concepts' ORDER BY created_at")[0]?.values ?? []) {
+    try {
+      const g = JSON.parse(v[0]); const src = title(v[1])
+      ensure(g.center, '', '', src).centers++
+      for (const c of g.concepts ?? []) link(g.center, String(c.name), String(c.relation ?? '相关'), Number(c.strength) || 1, String(c.origin ?? ''), src)
+    } catch { /* 跳过损坏记录 */ }
+  }
+  // 2) 概念库里手动存入的（center_name → name）
+  for (const v of d.exec('SELECT name, center_name, year, relation, origin FROM concepts')[0]?.values ?? []) {
+    if (v[1]) link(v[1], v[0], v[3] ?? '相关', 2, v[4] ?? '', '')
+    else ensure(v[0], v[2] ?? '', v[4] ?? '')
+  }
+  return { nodes: [...nodes.values()], edges: [...edges.values()] }
+}
+
 /* ---------- 持久化：每次写入后稍后把数据库写到数据文件夹 ---------- */
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 export function scheduleSave() {

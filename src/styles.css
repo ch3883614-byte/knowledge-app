@@ -122,6 +122,31 @@ foliate-view{display:block;height:100%}
 .tirow .tnote{color:#8a5a00;font-size:12px;margin-top:3px}
 .tirow .tmove{max-width:170px}
 .topicPath{margin-left:auto;font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
+/* 全局概念图谱（全屏覆盖层） */
+.ggOverlay{position:fixed;inset:46px 0 0 0;z-index:60;background:#FBFCFD;display:flex;flex-direction:column}
+.ggBar{display:flex;align-items:center;gap:12px;padding:8px 16px;border-bottom:1px solid var(--line);background:#fff}
+.ggBar b{font-size:15px}
+.ggSearch{margin-left:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;width:200px;font-family:inherit}
+.ggClose{border:0;background:transparent;font-size:22px;color:var(--sub);cursor:pointer;padding:0 6px}
+.ggBody{flex:1;min-height:0;display:flex;position:relative}
+.ggSvg{flex:1;display:block;background:#FBFCFD;cursor:grab}
+.ggSvg:active{cursor:grabbing}
+.ggDetail{width:340px;flex:none;border-left:1px solid var(--line);background:#fff;padding:14px 16px;overflow-y:auto}
+.ggDetail h3{margin:4px 0 8px;font-size:20px}
+.ggDetail .kv{font-size:12.5px;margin:4px 0;color:#2b3646}
+.ggRels{margin:10px 0}
+.ggRel{display:grid;grid-template-columns:12px 1fr auto auto;gap:8px;align-items:center;padding:5px 6px;border-radius:6px;font-size:13px;cursor:pointer}
+.ggRel:hover{background:#EEF3FB}
+.ggRel i{display:block;width:10px;height:10px;border-radius:50%}
+.ggRel .relName{font-weight:600}
+.ggRel .relType{font-size:11px;color:var(--sub)}
+.ggRel .relS{font-size:8px;color:#9aa3af;letter-spacing:1px}
+.ggDetail .ops{display:flex;gap:8px;margin-top:10px}
+.ggDetail .ops button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;font-size:12.5px;cursor:pointer}
+.ggDetail .ops button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
+.ggDetail .ops button:disabled{opacity:.4}
+.ggLegend{position:absolute;left:16px;bottom:12px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.ggMsg{position:absolute;left:50%;bottom:14px;transform:translateX(-50%)}
 .side h4 .ai{font-weight:400;color:var(--sub);margin-left:4px;text-transform:none;letter-spacing:0}
 .side .item.topic.lv2{padding-left:22px;font-size:12.5px}
 .side .item.topic.lv3{padding-left:34px;font-size:12px;color:var(--sub)}
