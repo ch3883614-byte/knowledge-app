@@ -56,5 +56,11 @@ export function translationTargetFor(text: string, pref: TranslatePref = 'auto')
 
 export function extractPrompt(input: PromptInput): ChatMessage[] {
   return [{ role: 'system', content: '你是概念抽取器。只输出 JSON，不要任何解释。' },
-    { role: 'user', content: `只输出 JSON。围绕「${input.selectedText}」抽取相关概念，字段：center（字符串）、concepts（数组，每项含 name 中文、year、relation（共通/组成/承接/依赖/对立/类比/例证/相关）、strength 1-5、origin）。关联包括近义概念、逻辑相关概念、同领域常一起使用的词；一律使用中文，不要外文；数量由逻辑上能牵涉多少而定，5 到 30 个。` }]
+    { role: 'user', content: `只输出 JSON。下面这段文字最核心的概念是什么？center 填这个核心概念的中文名（不超过 8 个字，不要照抄原文）。然后围绕它抽取理论上能牵涉的相关概念，字段：center（字符串）、concepts（数组，每项含 name 中文、year、relation（共通/组成/承接/依赖/对立/类比/例证/相关）、strength 1-5、origin）。关联包括近义概念、逻辑相关概念、同领域常一起使用的词、提出者与代表人物；一律使用中文，不要外文；数量由逻辑上能牵涉多少而定，5 到 30 个。\n\n「${input.selectedText}」` }]
+}
+
+/** 以某个概念为中心继续展开一层 */
+export function extractAroundPrompt(concept: string): ChatMessage[] {
+  return [{ role: 'system', content: '你是概念抽取器。只输出 JSON，不要任何解释。' },
+    { role: 'user', content: `只输出 JSON。以「${concept}」为中心（center 填「${concept}」），抽取它在理论上能够牵涉的相关概念，字段：center（字符串）、concepts（数组，每项含 name 中文、year、relation（共通/组成/承接/依赖/对立/类比/例证/相关）、strength 1-5、origin）。关联包括近义概念、逻辑相关概念、同领域常一起使用的词、提出者与代表人物；一律使用中文，不要外文；数量由逻辑上能牵涉多少而定，5 到 30 个。` }]
 }

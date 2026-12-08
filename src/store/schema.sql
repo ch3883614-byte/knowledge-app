@@ -58,3 +58,15 @@ CREATE TABLE IF NOT EXISTS favorites (
   note TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS concepts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  center_name TEXT NOT NULL,    -- 作为哪个中心概念的相关概念被收录；自己作为中心时为 ''
+  year TEXT,
+  relation TEXT,
+  origin TEXT,
+  source_id TEXT,
+  anchor_id TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(name, center_name)
+);

@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { streamChat, detectMode, DEFAULT_MODEL } from '../ai/client'
 import { askPrompt, summaryPrompt, translatePrompt, extractPrompt, translationTargetFor, type TranslatePref } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
-import { addAnchor, saveQA, saveExtraction, logOp } from '../store/db'
+import { extractAroundPrompt } from '../ai/prompts'
+import { addAnchor, saveQA, saveExtraction, logOp, saveConceptSet } from '../store/db'
+import GraphPanel from '../graph/GraphPanel'
 import type { AnnotationRecord, FavoriteRecord, SelectionInfo, Source } from '../types'
 
 type Tab = 'ask' | 'summary' | 'translate' | 'graph' | 'notes' | 'favorites'
@@ -22,6 +24,9 @@ interface Props {
   onGoToAnnotation: (a: AnnotationRecord) => void
   onDeleteFavorite: (id: string) => void
   onGoToFavorite: (f: FavoriteRecord) => void
+  initialGraph?: ConceptGraph | null
+  onGraphSaved?: () => void
+  onLocateCfi?: (cfi: string) => void
 }
 
 interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph; direction?: string }
@@ -47,13 +52,17 @@ export function renderMd(text: string): ReactNode[] {
   return out
 }
 
-export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, favorites, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, onDeleteFavorite, onGoToFavorite }: Props) {
+export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, favorites, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, onDeleteFavorite, onGoToFavorite, initialGraph, onGraphSaved, onLocateCfi }: Props) {
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [apiKey, setApiKey] = useState(localStorage.getItem('ks.ai.key') ?? '')
   const [translatePref, setTranslatePref] = useState<TranslatePref>((localStorage.getItem('ks.translate.target') as TranslatePref) || 'auto')
   const [model] = useState(DEFAULT_MODEL)
   const [runs, setRuns] = useState<Run[]>([])
+  const [graphs, setGraphs] = useState<ConceptGraph[]>([])
+  const [graphSel, setGraphSel] = useState<string | null>(null)
+  const [graphAnchorCfi, setGraphAnchorCfi] = useState<string | null>(null)
+  const [graphLarge, setGraphLarge] = useState(false)
   const [input, setInput] = useState('')
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -62,6 +71,8 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
 
   useEffect(() => { bodyRef.current?.scrollTo(0, bodyRef.current.scrollHeight) }, [runs, noteDraft])
   useEffect(() => { window.__aiMode = mode }, [mode])
+  useEffect(() => { setGraphs(initialGraph ? [initialGraph] : []); setGraphSel(null) }, [initialGraph])
+  useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setGraphLarge(false) }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [])
   useEffect(() => { if (noteDraft) setDraft('') }, [noteDraft])
 
   const pushHint = (text: string, t: Tab = tab) => setRuns(r => [...r, { tab: t, text: '', done: true, hint: text }])
@@ -103,6 +114,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
         try {
           const graph = parseConceptGraph(full)
           await saveExtraction(anchorId, 'concepts', JSON.stringify(graph))
+          setGraphs([graph]); setGraphSel(null); setGraphAnchorCfi(sel?.anchor.anchor_type === 'cfi' ? sel.anchor.value : null)
           setRuns(r => r.map((x, i) => i === id ? { ...x, graph } : x))
         } catch (e: any) { setRuns(r => r.map((x, i) => i === id ? { ...x, error: '结构化输出校验失败：' + e.message } : x)) }
       }
@@ -143,6 +155,20 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
       <div className="pbody" ref={bodyRef} id="pbody">
         {tab !== 'notes' && tab !== 'favorites' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}
         {tab !== 'notes' && tab !== 'favorites' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}{tab === 'translate' && <span className="dir">　翻译方向：{translationTargetFor(sel.text, translatePref).source} → {translationTargetFor(sel.text, translatePref).target}</span>}</span></div>}
+        {tab === 'graph' && (
+          <GraphPanel graphs={graphs} selected={graphSel} onSelect={setGraphSel}
+            onBack={i => { setGraphs(graphs.slice(0, i + 1)); setGraphSel(null) }}
+            onExpand={async (concept) => {
+              const full = await streamChat(extractAroundPrompt(concept), { mode, apiKey, model, json: true, onDelta: () => {} })
+              const g2 = parseConceptGraph(full)
+              setGraphs(gs => [...gs, g2]); setGraphSel(null)
+              await logOp('graph-expand', model, mode, 0)
+            }}
+            onSave={async () => { const n = await saveConceptSet(graphs[graphs.length - 1], source?.id ?? null, null); onGraphSaved?.(); return n }}
+            onLocate={() => { if (graphAnchorCfi && onLocateCfi) onLocateCfi(graphAnchorCfi) }}
+            canLocate={!!graphAnchorCfi && !!onLocateCfi}
+            large={graphLarge} onToggleLarge={() => setGraphLarge(v => !v)} />
+        )}
         {tab === 'favorites' && (
           <div className="notes" id="favoritesTab">
             <div className="hint">选中正文 → 菜单里点「★ 收藏」。下面是跨书的收藏，点击摘句即可打开所在的书并定位。</div>
@@ -182,11 +208,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
             {r.question && <div className="q">{r.question}</div>}
             {r.direction && <div className="dirline">翻译方向：{r.direction}</div>}
             {r.graph ? (
-              <div className="graph-list">
-                <div className="center">中心概念：{r.graph.center}</div>
-                <ul>{r.graph.concepts.map((c, j) => <li key={j}><b>{c.name}</b><span className="rel">{c.relation}</span><span className="yr">{c.year}</span><span className="src">{c.origin}</span></li>)}</ul>
-                <div className="ok">✓ 结构化校验通过，{r.graph.concepts.length} 个概念已记录</div>
-              </div>
+              <div className="ok" id="graphDone">✓ 已生成图谱：中心「{r.graph.center}」，{r.graph.concepts.length} 个概念。点击节点查看详情，「继续展开」可再抽一层。</div>
             ) : (r.text || !r.done) ? <div className="txt md">{renderMd(r.text)}{!r.done && <span className="caret">▍</span>}</div> : null}
             {r.error && <div className="err">{r.error}</div>}
           </div>

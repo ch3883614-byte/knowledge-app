@@ -6,9 +6,10 @@ import AiPanel from './ui/AiPanel'
 import Sidebar from './ui/Sidebar'
 import ReaderToolbar from './ui/ReaderToolbar'
 import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, deleteAnnotationRow, listSources, loadDbFromDisk,
-  listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation } from './store/db'
+  listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph } from './store/db'
 import { pickBookFile, readFileByPath } from './store/files'
 import type { AnnotationRecord, FavoriteRecord, LocationInfo, ReaderApi, SelectionInfo, Source, SourceType } from './types'
+import type { ConceptGraph } from './ai/validate'
 import './styles.css'
 
 interface Opened { file: File; source: Source }
@@ -35,6 +36,7 @@ export default function App() {
   const [pending, setPending] = useState<{ action: any; nonce: number } | null>(null)
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([])
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([])
+  const [initialGraph, setInitialGraph] = useState<ConceptGraph | null>(null)
   const [activeAnno, setActiveAnno] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState<SelectionInfo | null>(null)
   const [fontSize, setFontSize] = useState(17)
@@ -93,6 +95,7 @@ export default function App() {
     setOpened({ file, source: src })
     setSel(null); setNoteDraft(null); setLoc(null); setPending(null)
     await loadAnns(src.id)
+    setInitialGraph(await latestConceptGraph(src.id)) // 恢复这本书最近一次的概念图谱
     refresh()
   }
 
@@ -209,11 +212,11 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand">个人知识系统</span>
-        <span className="tag">v0.4.2 预览版</span>
+        <span className="tag">v0.5 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <nav className="stats">
-          {Object.entries(dbCounts).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏' } as Record<string, string>)[k] ?? k} {v}</span>)}
+          {Object.entries(dbCounts).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库' } as Record<string, string>)[k] ?? k} {v}</span>)}
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
@@ -236,7 +239,8 @@ export default function App() {
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}
         {panelOpen && <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft} favorites={favorites}
           onSaveNote={onSaveNote} onUpdateNote={async (id, text) => { await updateAnnotationNote(id, text); setAnnotations(a => a.map(x => x.id === id ? { ...x, note: text } : x)) }}
-          onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation} onDeleteFavorite={onDeleteFavorite} onGoToFavorite={onGoToFavorite} />}
+          onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation} onDeleteFavorite={onDeleteFavorite} onGoToFavorite={onGoToFavorite}
+          initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)} />}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
     </div>

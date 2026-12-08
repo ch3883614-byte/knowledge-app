@@ -44,6 +44,37 @@ foliate-view{display:block;height:100%}
 .pscope .tpref select{border:1px solid var(--line);border-radius:6px;padding:2px 4px;font-size:12px;background:#fff}
 .selbox .dir{color:#8a5a00;font-weight:600}
 .dirline{font-size:11.5px;color:#8a5a00;margin-bottom:4px}
+/* 概念图谱 */
+.graphWrap{display:flex;flex-direction:column;gap:8px}
+.graphWrap.large{position:fixed;inset:46px 0 0 0;z-index:40;background:#fff;padding:12px 16px;box-shadow:0 -4px 24px rgba(0,0,0,.15)}
+.graphBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:2px;font-size:12px}
+.crumbs .crumb button{border:0;background:transparent;color:var(--sub);padding:2px 4px;font-size:12px;cursor:pointer}
+.crumbs .crumb button.on{color:var(--ink);font-weight:600;cursor:default}
+.crumbs .sep{color:var(--sub);margin:0 2px}
+.gops{margin-left:auto;display:flex;gap:8px;align-items:center}
+.gops .tiny{display:flex;align-items:center;gap:3px;border:0;padding:0;font-size:11px;color:var(--sub);cursor:pointer}
+.graphCanvas{position:relative;border:1px solid var(--line);border-radius:10px;background:#FBFCFD;overflow:hidden}
+.graphCanvas .cgraph{display:block;width:100%;height:300px}
+.graphWrap.large .graphCanvas{flex:1}
+.graphWrap.large .graphCanvas .cgraph{height:calc(100vh - 46px - 200px)}
+.graphBusy,.graphMsg{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:12px;color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.graphMsg{top:auto;bottom:12px;color:#2f7a3a;border-color:#BFE3C6}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--sub)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+.legend i.dashed{background:transparent;border:2px dashed #8A94A0}
+.detail{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff}
+.detail h5{margin:0 0 6px;font-size:15px}
+.detail .kv{display:flex;gap:8px;align-items:center;font-size:12.5px;margin:3px 0;flex-wrap:wrap}
+.detail .yr{color:var(--sub)}
+.detail .prov{font-size:11px;border-radius:4px;padding:0 6px}
+.detail .prov.ai{background:#EEF0F4;color:#4a5568;border:1px dashed #8A94A0}
+.detail .prov.lib{background:#EEF3FB;color:var(--blue)}
+.detail .ops{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.detail .ops button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;font-size:12.5px;cursor:pointer}
+.detail .ops button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
+.detail .ops button:disabled{opacity:.4;cursor:default}
+.muted{color:var(--sub);font-size:12px;line-height:1.7}
 .run{margin-bottom:14px}
 .run .q{font-weight:600;margin-bottom:6px;background:#EEF3FB;border-radius:10px;padding:8px 12px;line-height:1.6}
 .run .txt.md{white-space:pre-wrap;font-family:inherit;line-height:1.8;font-size:13.5px;background:var(--bg2);border-radius:8px;padding:10px 12px}

@@ -124,7 +124,25 @@ async def main():
             await pg.click('.selmenu button[data-act="summary"]'); results['summary_done'] = await wait_count(pg, 'extractions', 1)
             await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
             await pg.click('.selmenu button[data-act="graph"]'); results['graph_done'] = await wait_count(pg, 'extractions', 2)
-            results['graph_concepts'] = await pg.eval_on_selector_all('.graph-list li', 'e=>e.length')
+            results['graph_concepts'] = await pg.eval_on_selector_all('.gnode', 'e=>e.length')
+            results['graph_center_pos'] = await pg.evaluate("(() => { const c=document.querySelector('.gnode[data-node=\"c\"] circle'); return [c.getAttribute('cx'), c.getAttribute('cy')]; })()")
+            await pg.wait_for_timeout(300)
+            nb = await (await pg.query_selector('.gnode[data-node="n1"] circle')).bounding_box()
+            await pg.mouse.move(nb['x'] + nb['width']/2, nb['y'] + nb['height']/2); await pg.wait_for_timeout(250)
+            results['graph_hover_lines'] = await pg.eval_on_selector_all('line[data-on="1"]', 'e=>e.length')
+            await pg.mouse.down(); await pg.mouse.up(); await pg.wait_for_timeout(300)
+            results['graph_detail_name'] = await pg.text_content('#graphDetail h5')
+            await pg.click('#opExpand')
+            for _ in range(200):
+                if (await pg.eval_on_selector_all('#graphCrumbs .crumb', 'e=>e.length')) == 2: break
+                await pg.wait_for_timeout(100)
+            results['graph_expand_crumbs'] = await pg.eval_on_selector_all('#graphCrumbs .crumb button', 'e=>e.map(b=>b.textContent)')
+            await pg.click('#opSave'); await pg.wait_for_timeout(500)
+            results['concepts_saved'] = (await pg.evaluate('window.__db.counts()'))['concepts']
+            await pg.click('#graphLarge'); await pg.wait_for_timeout(300)
+            results['graph_large'] = await pg.evaluate("document.querySelector('#graphWrap').classList.contains('large')")
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+            results['graph_large_closed'] = not (await pg.evaluate("document.querySelector('#graphWrap').classList.contains('large')"))
             # 翻页切换
             await pg.click('#flowToggle'); await pg.wait_for_timeout(300)
             results['flow_after_toggle'] = await pg.evaluate("document.querySelector('foliate-view').renderer.getAttribute('flow')")
@@ -246,6 +264,8 @@ async def main():
             await pg.wait_for_timeout(800)
             results['progress_restored_cfi'] = ((await pg.evaluate("document.querySelector('foliate-view').lastLocation.cfi")) or '')[:10]
             results['progress_restored'] = results['progress_restored_cfi'] == last_cfi[:10]
+            await pg.click('#ptabs button[data-tab="graph"]'); await pg.wait_for_timeout(400)
+            results['graph_restored_on_reopen'] = (await pg.eval_on_selector_all('.gnode', 'e=>e.length')) >= 6
             results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:

@@ -4,6 +4,7 @@ import initSqlJs from 'sql.js'
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url'
 import schema from './schema.sql?raw'
 import type { QARecord, Source, Anchor, ExtractionRecord, AnnotationRecord, FavoriteRecord } from '../types'
+import type { ConceptGraph } from '../ai/validate'
 
 let db: any = null
 
@@ -85,7 +86,7 @@ export async function logOp(kind: string, model: string, mode: string, ms: numbe
 export async function counts(): Promise<Record<string, number>> {
   const d = await getDb()
   const out: Record<string, number> = {}
-  for (const t of ['sources', 'anchors', 'qa', 'extractions', 'ai_ops', 'annotations', 'favorites']) {
+  for (const t of ['sources', 'anchors', 'qa', 'extractions', 'ai_ops', 'annotations', 'favorites', 'concepts']) {
     const r = d.exec(`SELECT COUNT(*) AS n FROM ${t}`)
     out[t] = r[0]?.values[0]?.[0] ?? 0
   }
@@ -187,6 +188,38 @@ export async function favoritesForSource(sourceId: string): Promise<FavoriteReco
   const r = d.exec('SELECT id, cfi, text_excerpt, created_at FROM favorites WHERE source_id=? ORDER BY created_at', [sourceId])
   if (!r[0]) return []
   return r[0].values.map((v: any[]) => ({ id: v[0], source_id: sourceId, source_title: '', cfi: v[1], text_excerpt: v[2], note: '', created_at: v[3] }))
+}
+
+/* ---------- 概念库 ---------- */
+/** 把一次抽取（中心 + 相关概念）存入概念库；同名同中心的只保留一条 */
+export async function saveConceptSet(g: ConceptGraph, sourceId: string | null, anchorId: string | null): Promise<number> {
+  const d = await getDb()
+  const t = now()
+  let n = 0
+  const rows: Array<[string, string, string, string, string]> = [[g.center, '', '', '中心概念', '文本']]
+  for (const c of g.concepts) rows.push([c.name, g.center, c.year ?? '', c.relation ?? '相关', c.origin ?? ''])
+  for (const [name, center, year, relation, origin] of rows) {
+    const r = d.exec('SELECT id FROM concepts WHERE name=? AND center_name=?', [name, center])
+    if (r[0]?.values.length) continue
+    d.run('INSERT INTO concepts (id,name,center_name,year,relation,origin,source_id,anchor_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)', [uid(), name, center, year, relation, origin, sourceId, anchorId, t])
+    n++
+  }
+  scheduleSave()
+  return n
+}
+
+export async function listConcepts(): Promise<Array<{ name: string; center_name: string; year: string; relation: string; origin: string }>> {
+  const d = await getDb()
+  const r = d.exec('SELECT name,center_name,year,relation,origin FROM concepts ORDER BY created_at DESC')
+  return r[0] ? r[0].values.map((v: any[]) => ({ name: v[0], center_name: v[1], year: v[2], relation: v[3], origin: v[4] })) : []
+}
+
+/** 某个来源最近一次概念抽取结果（打开书时恢复图谱） */
+export async function latestConceptGraph(sourceId: string): Promise<ConceptGraph | null> {
+  const d = await getDb()
+  const r = d.exec("SELECT e.json FROM extractions e LEFT JOIN anchors a ON a.id = e.anchor_id WHERE a.source_id=? AND e.kind='concepts' ORDER BY e.created_at DESC LIMIT 1", [sourceId])
+  if (!r[0]?.values[0]) return null
+  try { return JSON.parse(r[0].values[0][0]) } catch { return null }
 }
 
 /* ---------- 持久化：每次写入后稍后把数据库写到数据文件夹 ---------- */

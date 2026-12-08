@@ -89,8 +89,9 @@ function mockAnswerFor(messages: ChatMessage[]): string {
   const last = [...messages].reverse().find(m => m.role === 'user')?.content ?? ''
   if (last.includes('只输出 JSON')) {
     const quoted = (last.match(/「(.+?)」/) || [])[1] ?? '选中文本'
+    const center = last.includes('最核心的概念') ? '规训权力' : quoted
     return JSON.stringify({
-      center: quoted,
+      center,
       concepts: [
         { name: '规训权力', year: '1975', relation: '共通', strength: 5, origin: '福柯《规训与惩罚》' },
         { name: '全景敞视主义', year: '1975', relation: '组成', strength: 5, origin: '福柯《规训与惩罚》' },
