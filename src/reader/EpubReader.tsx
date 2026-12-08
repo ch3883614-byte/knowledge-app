@@ -19,10 +19,10 @@ interface Props {
   theme?: { bg: string; fg?: string } // 阅读背景（设置页可选）
   translation?: { on: boolean; target: string } // 整页对照翻译开关与目标语言
   translations?: Record<string, string> // 已缓存译文：key → 译文
-  onNeedTranslation?: (items: Array<{ href: string; key: string; text: string }>) => void
+  onNeedTranslation?: (items: TrItem[], force?: boolean) => void
 }
 export interface TrItem { href: string; key: string; text: string }
-const trRef = { current: { on: false, target: '中文', cache: {} as Record<string, string>, need: undefined as undefined | ((items: TrItem[]) => void), refresh: () => {} } }
+const trRef = { current: { on: false, target: '中文', cache: {} as Record<string, string>, need: undefined as undefined | ((items: TrItem[], force?: boolean) => void), refresh: () => {} } }
 const BLOCK_SEL = 'p, li, blockquote, h1, h2, h3, h4, dt, dd'
 const hashText = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) }
 /** 文档内可翻译的段落（最内层块，文本 ≥ 2 字） */
@@ -41,7 +41,9 @@ const cssFor = (size: number, theme = themeRef.current) => `
   img, svg, video { max-width: 100% !important; height: auto !important; }
   .ks-tr { margin: 2px 0 12px; padding-left: 10px; border-left: 2px solid #E3E7ED; color: #6B7280; font-size: 0.9em !important; line-height: 1.75 !important; }
   .ks-tr.pending { opacity: .55; font-style: italic; cursor: pointer; }
-  .ks-tr.err { color: #B45309; cursor: pointer; }
+  .ks-tr { cursor: pointer; }
+  .ks-tr:hover { border-left-color: #9DB3D1; color: #4B5563; }
+  .ks-tr.err { color: #B45309; }
 `
 
 export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme, translation, translations, onNeedTranslation }: Props) {
@@ -104,7 +106,7 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
         if (!st.on) { line?.remove(); continue }
         if (!line) { line = doc.createElement('div'); line.className = 'ks-tr'; el.after(line) }
         const dst = st.cache[key]
-        if (dst && dst !== '__err__') { line.textContent = dst; line.className = 'ks-tr'; line.title = '' }
+        if (dst && dst !== '__err__') { line.textContent = dst; line.className = 'ks-tr'; line.title = text } // title 保留原文：点击可重译
         else if (dst === '__err__') { line.textContent = '翻译失败，点击重试'; line.className = 'ks-tr err'; line.title = text }
         else { line.textContent = '译…'; line.className = 'ks-tr pending'; line.title = text; pend.push({ href, key, text }) }
       }
@@ -130,7 +132,7 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     const onTrClick = (e: Event) => {
       const t = e.target as HTMLElement; if (!t.classList?.contains('ks-tr') || !t.title) return
       const doc = t.ownerDocument; const href = hrefOf((doc as any).__ksIndex ?? 0)
-      trRef.current.need?.([{ href, key: `${href}|${hashText(t.title)}`, text: t.title }])
+      trRef.current.need?.([{ href, key: `${href}|${hashText(t.title)}`, text: t.title }], true)
     }
 
     const attachDoc = (doc: Document, index: number) => {

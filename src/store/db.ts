@@ -299,6 +299,7 @@ export async function getTranslations(sourceId: string): Promise<Record<string, 
   for (const v of r[0]?.values ?? []) out[v[0]] = v[1]
   return out
 }
+export async function clearTranslations() { const d = await getDb(); d.run('DELETE FROM translations'); scheduleSave() }
 export async function saveTranslation(sourceId: string, href: string, key: string, src: string, dst: string) {
   const d = await getDb()
   d.run('INSERT OR REPLACE INTO translations (id,source_id,href,key,src,dst,created_at) VALUES (?,?,?,?,?,?,?)', [uid(), sourceId, href, key, src, dst, now()])

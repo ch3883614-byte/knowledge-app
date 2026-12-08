@@ -14,7 +14,7 @@ import TopicPage from './ui/TopicPage'
 import GlobalGraph from './graph/GlobalGraph'
 import SearchOverlay from './ui/SearchOverlay'
 import RecordsPage, { type RecordsKind } from './ui/RecordsPage'
-import { buildExport, getTranslations, saveTranslation, logOp, type SearchHit } from './store/db'
+import { buildExport, getTranslations, saveTranslation, clearTranslations, logOp, type SearchHit } from './store/db'
 import { translateBatchPrompt, translationTargetFor } from './ai/prompts'
 import Drawer, { loadSettings, THEMES, type Settings } from './ui/Drawer'
 import { pickBookFile, openBookByPath } from './store/files'
@@ -94,15 +94,21 @@ export default function App() {
   const saveLocTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const refresh = async () => setDbCounts(await counts())
+  // v0.12.0 的译文因原文被截断而不完整：升级后清空一次，重新按需生成
+  useEffect(() => { if (localStorage.getItem('ks.tr.v') !== '2') { localStorage.setItem('ks.tr.v', '2'); clearTranslations().then(() => setTranslations({})).catch(() => {}) } }, [])
   // 切换书时载入该书的已缓存译文
   useEffect(() => { const id = openedRef.current?.source.id; setTranslations({}); trInflight.current.clear(); if (id) getTranslations(id).then(setTranslations).catch(() => {}) }, [opened?.source.id]) // eslint-disable-line react-hooks/exhaustive-deps
-  const onNeedTranslation = async (items: Array<{ href: string; key: string; text: string }>) => {
+  const onNeedTranslation = async (items: Array<{ href: string; key: string; text: string }>, force = false) => {
     const src = openedRef.current?.source; if (!src) return
-    const todo = items.filter(it => !trInflight.current.has(it.key) && !translationsRef.current[it.key]); if (!todo.length) return
+    const todo = items.filter(it => !trInflight.current.has(it.key) && (force || !translationsRef.current[it.key])); if (!todo.length) return
     todo.forEach(it => trInflight.current.add(it.key))
+    if (force) { setTranslations(prev => { const n = { ...prev }; todo.forEach(it => { delete n[it.key] }); return n }) }
     const cfg = aiConfig(); const mode = detectMode()
-    for (let i = 0; i < todo.length; i += 4) {
-      const chunk = todo.slice(i, i + 4)
+    // 按长度自适应分批：每批最多 4 段且合计不超过 ~5000 字符
+    const chunks: typeof todo[] = []; let cur: typeof todo = [], len = 0
+    for (const it of todo) { if (cur.length && (cur.length >= 4 || len + it.text.length > 5000)) { chunks.push(cur); cur = []; len = 0 } cur.push(it); len += it.text.length }
+    if (cur.length) chunks.push(cur)
+    for (const chunk of chunks) {
       const dir = translationTargetFor(chunk[0].text, trTarget as any)
       const t0 = performance.now()
       try {
@@ -350,7 +356,7 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.12 预览版</span>
+        <span className="tag">v0.12.1 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <button className="tog" id="globalGraphBtn" title="从一个概念出发，逐层展开（全屏）" onClick={() => setGlobalOpen(true)}>概念探索</button>
