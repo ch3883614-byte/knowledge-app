@@ -65,9 +65,21 @@ export default function App() {
       await reloadFavorites()
       refresh()
     })()
-    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.selmenu')) setMenuVisible(false) }
+    const close = (e: PointerEvent) => {
+      const t = e.target as HTMLElement
+      if (t.closest('.selmenu')) return
+      if (t.closest('.reader-host')) return // 在正文里按下：可能是重新选择，交给 pointerup 判断
+      setMenuVisible(false)
+    }
+    const closeIfCollapsed = (e: PointerEvent) => {
+      const t = e.target as HTMLElement
+      if (!t.closest('.reader-host')) return
+      const s = window.getSelection()
+      if (!s || s.isCollapsed || !s.toString().trim()) setMenuVisible(false)
+    }
     document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
+    document.addEventListener('pointerup', closeIfCollapsed)
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('pointerup', closeIfCollapsed) }
   }, [])
 
   const loadAnns = async (sourceId: string) => setAnnotations(await listAnnotations(sourceId))
@@ -76,6 +88,7 @@ export default function App() {
     let src = existing ?? null
     if (!src) src = await addSource({ type, title, language, file_path: path })
     filesById.current.set(src.id, file)
+    if (!locById.current.has(src.id)) { const saved = await getSourceLocation(src.id); if (saved) locById.current.set(src.id, saved) }
     if (!existing) setSources(s => [...s, src!])
     setOpened({ file, source: src })
     setSel(null); setNoteDraft(null); setLoc(null); setPending(null)
@@ -196,7 +209,7 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand">个人知识系统</span>
-        <span className="tag">v0.4.1 预览版</span>
+        <span className="tag">v0.4.2 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <nav className="stats">
@@ -208,16 +221,17 @@ export default function App() {
         {sideOpen && <Splitter side="left" onResize={x => setSideW(clamp(x, 150, 420))} />}
         <main className="reader" id="reader">
           {!opened && <div className="empty">从左侧打开一个示例文件，或导入你自己的 EPUB / PDF。选中正文后，菜单里可以 提问、摘要、翻译、概念抽取，也可以 高亮、下划线、记笔记、收藏。</div>}
-          {opened && <ReaderToolbar api={isPdf ? null : readerApi} isPdf={!!isPdf} fontSize={fontSize} pdfScale={pdfScale} flow={flow} loc={loc}
+          {opened && <ReaderToolbar api={readerApi} isPdf={!!isPdf} fontSize={fontSize} pdfScale={pdfScale} flow={flow} loc={loc}
             onFont={d => { const f = fontSize + d; setFontSize(f); apiRef.current?.setFontSize(f) }}
             onPdfScale={f => setPdfScale(s => clamp(s * f, 0.6, 3))}
             onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }} />}
           {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi}
             onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
             onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady} />}
-          {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns}
+          {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
-            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)) } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
+            onPageChange={(cur, total) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); updateSourceLocation(src.id, `page:${cur}`) } }}
+            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
         </main>
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}
         {panelOpen && <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft} favorites={favorites}

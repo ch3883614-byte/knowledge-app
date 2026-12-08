@@ -220,6 +220,24 @@ async def main():
                     await pg.wait_for_timeout(100)
                 await pg.click('#ptabs button[data-tab="translate"]'); await pg.wait_for_timeout(300)
                 results['translate_en_to_zh'] = '福柯' in ((await pg.text_content('.run .txt')) or '')
+            # 多页 PDF：可滚动、按钮翻页、键盘翻页、双击选词后菜单保持且可提问
+            await pg.click('[data-sample="sample_multi.pdf"]')
+            for _ in range(100):
+                if await pg.evaluate('window.__pdfReady'): break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(400)
+            m = await pg.evaluate("(() => { const h=document.querySelector('.pdf-host'); return {pages: document.querySelectorAll('.pdfPage').length, client: h.clientHeight, scroll: h.scrollHeight}; })()")
+            results['pdf_multi_pages'] = m['pages'] == 3
+            results['pdf_scrollable'] = m['scroll'] > m['client'] + 100
+            await pg.click('#pageNext'); await pg.wait_for_timeout(1000)
+            results['pdf_next_page_label'] = await pg.text_content('#locLabel')
+            await pg.keyboard.press('PageUp'); await pg.wait_for_timeout(900)
+            results['pdf_prev_key_label'] = await pg.text_content('#locLabel')
+            qa0 = (await pg.evaluate('window.__db.counts()'))['qa']
+            await pg.locator('.pdfPage').nth(1).locator('.textLayer span').nth(2).dblclick(); await pg.wait_for_timeout(400)
+            results['pdf_dblclick_menu_kept'] = await pg.is_visible('.selmenu')
+            if await pg.is_visible('.selmenu'):
+                await pg.click('.selmenu button[data-act="ask"]'); results['pdf_ask_done'] = await wait_count(pg, 'qa', qa0 + 1)
             # 进度记忆：切回 EPUB，应停留在第二章
             await pg.locator('.side .book').first.click()
             for _ in range(100):

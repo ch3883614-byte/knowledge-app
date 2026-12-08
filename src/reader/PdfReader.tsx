@@ -15,8 +15,10 @@ interface Props {
   file: File
   scale: number
   annotations: AnnotationRecord[]
+  initialPage?: number
   onSelect: (sel: SelectionInfo) => void
-  onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void }) => void
+  onPageChange?: (current: number, total: number) => void
+  onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void }) => void
   maxPages?: number
 }
 
@@ -28,19 +30,32 @@ export function parsePdfAnchor(cfi: string) {
   return m ? { page: Number(m[1]), start: Number(m[2]), end: Number(m[3]) } : null
 }
 
-export default function PdfReader({ file, scale, annotations, onSelect, onReady, maxPages = 20 }: Props) {
+export default function PdfReader({ file, scale, annotations, initialPage = 1, onSelect, onPageChange, onReady, maxPages = 20 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const cbRef = useRef({ onSelect, onReady })
-  cbRef.current = { onSelect, onReady }
+  const cbRef = useRef({ onSelect, onReady, onPageChange })
+  cbRef.current = { onSelect, onReady, onPageChange }
   const annRef = useRef(annotations)
   annRef.current = annotations
-  const scrollRef = useRef(0)
+  const totalRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
     const host = hostRef.current!
     host.innerHTML = ''
-    host.scrollTop = scrollRef.current
+
+    const pageEls = () => [...host.querySelectorAll('.pdfPage')] as HTMLElement[]
+    const currentPage = () => {
+      const els = pageEls(); if (!els.length) return 1
+      const top = host.scrollTop + 40
+      let cur = 1
+      els.forEach((el, i) => { if (el.offsetTop <= top) cur = i + 1 })
+      return cur
+    }
+    const goToPage = (n: number) => {
+      const els = pageEls(); const el = els[Math.max(0, Math.min(els.length - 1, n - 1))]
+      if (el) host.scrollTo({ top: Math.max(0, el.offsetTop - 24), behavior: 'smooth' })
+    }
+    const next = () => goToPage(currentPage() + 1), prev = () => goToPage(currentPage() - 1)
 
     const clearMarks = () => host.querySelectorAll(`.${PDF_HL_CLASS}, .${PDF_UL_CLASS}`).forEach(el => el.classList.remove(PDF_HL_CLASS, PDF_UL_CLASS))
 
@@ -119,7 +134,10 @@ export default function PdfReader({ file, scale, annotations, onSelect, onReady,
       }
       if (cancelled) return
       applyAnnotations(annRef.current)
-      cbRef.current.onReady({ getSelectionAnchor, applyAnnotations })
+      totalRef.current = n
+      if (initialPage > 1) { const el = pageEls()[Math.min(n, initialPage) - 1]; if (el) host.scrollTop = Math.max(0, el.offsetTop - 24) }
+      cbRef.current.onPageChange?.(currentPage(), n)
+      cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next })
       window.__pdfReady = true
     })().catch(err => console.error('打开 PDF 失败', err))
 
@@ -133,13 +151,18 @@ export default function PdfReader({ file, scale, annotations, onSelect, onReady,
       cbRef.current.onSelect({ text, anchor, menuX: rect.right, menuY: rect.bottom + 8 })
     }
     host.addEventListener('pointerup', onUp)
-    const onScroll = () => { scrollRef.current = host.scrollTop }
+    const onScroll = () => { cbRef.current.onPageChange?.(currentPage(), totalRef.current) }
     host.addEventListener('scroll', onScroll)
-    return () => { cancelled = true; host.removeEventListener('pointerup', onUp); host.removeEventListener('scroll', onScroll); window.__pdfTextItems = undefined; window.__pdfReady = false }
+    // 键盘翻页：方向键上下 / PageUp / PageDown / 空格
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      if (e.key === 'PageDown' || e.key === 'ArrowDown' || e.key === ' ') { if (e.key === ' ' && !(e.target === document.body)) return; e.preventDefault(); next() }
+      if (e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); prev() }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => { cancelled = true; host.removeEventListener('pointerup', onUp); host.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); window.__pdfTextItems = undefined; window.__pdfReady = false }
   }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 标注变化时重绘（同一次打开内）
-  useEffect(() => { (window as any).__pdfApplyAnn?.(annotations) }, [annotations])
 
   return <div className="reader-host pdf-host" ref={hostRef} />
 }

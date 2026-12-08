@@ -8,7 +8,7 @@ button{font-family:inherit;cursor:pointer}
 .topbar .brand{font-weight:600}
 .topbar .tag{font-size:11px;background:var(--accent);color:#1A2029;padding:2px 8px;border-radius:999px}
 .topbar .stats{margin-left:auto;display:flex;gap:14px;font-size:12px;color:#c8ced6}
-.app{flex:1;display:grid;grid-template-columns:220px 1fr 400px;min-height:0}
+.app{flex:1;display:grid;grid-template-columns:220px 1fr 400px;grid-template-rows:minmax(0,1fr);min-height:0}
 .side{background:#fff;border-right:1px solid var(--line);padding:14px 12px;overflow-y:auto}
 .side h4{font-size:11px;color:var(--sub);letter-spacing:.5px;margin:14px 0 6px;text-transform:uppercase}
 .side h4:first-child{margin-top:0}
@@ -19,11 +19,11 @@ button{font-family:inherit;cursor:pointer}
 .side .file{color:var(--blue);cursor:pointer}
 .side .muted{color:var(--sub);font-size:12px;padding:4px 8px}
 .side .foot{margin-top:18px;font-size:11px;color:var(--sub);line-height:1.6}
-.reader{background:#fff;min-width:0;display:flex;flex-direction:column;position:relative}
+.reader{background:#fff;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;position:relative}
 .reader .empty{margin:auto;color:var(--sub);max-width:360px;line-height:1.9;text-align:center}
 .reader-host{flex:1;min-height:0;overflow:auto}
 foliate-view{display:block;height:100%}
-.pdf-host{padding:24px;display:flex;flex-direction:column;align-items:center;gap:20px;overflow:auto}
+.pdf-host{padding:24px 0;background:#E9EBEF;display:block;overflow:auto;text-align:center}
 .pdfPage{position:relative;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.12);flex:none}
 .pdfPage .textLayer{position:absolute;inset:0;overflow:hidden;line-height:1;opacity:1}
 .pdfPage .textLayer span{color:transparent;position:absolute;white-space:pre;transform-origin:0 0;cursor:text}
@@ -69,7 +69,7 @@ foliate-view{display:block;height:100%}
 .selmenu button:hover{background:#EEF3FB;color:var(--blue)}
 .selmenu .seltext{font-size:11px;color:var(--sub);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:4px}
 .pdf-host{overflow:auto;padding:16px 0;background:#E9EBEF}
-.pdfPage{position:relative;background:#fff;margin:0 auto 16px;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+.pdfPage{position:relative;background:#fff;margin:0 auto 20px;box-shadow:0 2px 12px rgba(0,0,0,.12);flex:none}
 .pdfPage canvas{display:block}
 .pdfPage .textLayer{position:absolute;inset:0}
 .pdfPage .textLayer span{color:transparent;cursor:text}

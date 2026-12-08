@@ -15,6 +15,7 @@ const SAMPLES = [
   { name: 'sample_zh.pdf', label: '中文横排示例 PDF', type: 'pdf' as const },
   { name: 'vertical_jp.pdf', label: '日文竖排示例 PDF（专项验证）', type: 'pdf' as const },
   { name: 'sample_en.pdf', label: 'English sample PDF（翻译方向测试）', type: 'pdf' as const },
+  { name: 'sample_multi.pdf', label: '多页示例 PDF（翻页验证）', type: 'pdf' as const },
 ]
 
 export default function Sidebar({ sources, currentId, onOpenSample, onOpenFile, onOpenSource, onPickFile }: Props) {

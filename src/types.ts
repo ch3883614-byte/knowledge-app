@@ -81,6 +81,6 @@ export interface ReaderApi {
   setPdfScale?: (s: number) => void
 }
 
-export interface LocationInfo { cfi: string; fraction: number; label: string }
+export interface LocationInfo { cfi: string; fraction: number; label: string; total?: number }
 
 export type AiMode = 'mock' | 'live'
