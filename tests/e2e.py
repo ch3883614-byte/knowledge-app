@@ -332,6 +332,18 @@ async def main():
             w1 = await pg.evaluate("document.querySelector('#reader').getBoundingClientRect().width")
             results['hide_side_keeps_reader'] = w1 >= w0
             await pg.click('#togSide'); await pg.wait_for_timeout(300)
+            # 收起右侧面板 → 选中 → 翻译 → 面板自动展开并显示结果；高亮则不展开
+            await pg.click('#togPanel'); await pg.wait_for_timeout(300)
+            results['panel_hidden_before'] = not (await pg.is_visible('.panel'))
+            fr3 = [f for f in pg.frames if f != pg.main_frame][-1]
+            await fr3.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="translate"]'); await pg.wait_for_timeout(2500)
+            results['panel_auto_shown'] = await pg.is_visible('.panel')
+            results['panel_auto_translate_run'] = await pg.is_visible('[data-run="translate"]')
+            await pg.click('#togPanel'); await pg.wait_for_timeout(300)
+            await fr3.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(400)
+            results['panel_stays_hidden_for_highlight'] = not (await pg.is_visible('.panel'))
             await ensure_drawer(pg, 'settings')
             results['settings_visible'] = await pg.is_visible('#settingsTab')
             await pg.select_option('#aiProvider', 'zhipu'); await pg.wait_for_timeout(200)

@@ -214,6 +214,8 @@ export default function App() {
   const onAction = async (action: Action, s: SelectionInfo) => {
     if (!opened) return
     if (!s.anchor.value && action !== 'ask') return
+    // 需要在右侧面板展示结果的操作：面板收起时自动展开
+    if (action === 'ask' || action === 'summary' || action === 'translate' || action === 'graph' || action === 'note') setPanelOpen(true)
     if (action === 'highlight' || action === 'underline') {
       const row = await addAnnotationRow({ source_id: opened.source.id, cfi: s.anchor.value, style: action, color: action === 'underline' ? UNDERLINE_COLOR : HIGHLIGHT_COLOR, text_excerpt: s.text, note: '' })
       setAnnotations(a => [...a, row])
@@ -275,7 +277,7 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.9.1 预览版</span>
+        <span className="tag">v0.9.2 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
