@@ -1,14 +1,14 @@
-// AI 面板：对话 / 摘要 / 翻译 / 概念抽取 / 笔记。全部流式输出；结果写入 SQLite。
+// AI 面板：对话 / 摘要 / 概念抽取 / 笔记。全部流式输出；结果写入 SQLite。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { streamChat, detectMode, aiConfig, PROVIDERS } from '../ai/client'
-import { askPrompt, summaryPrompt, translatePrompt, extractPrompt, translationTargetFor, type TranslatePref } from '../ai/prompts'
+import { askPrompt, summaryPrompt, extractPrompt } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
 import { extractAroundPrompt } from '../ai/prompts'
 import { addAnchor, saveQA, saveExtraction, logOp, saveConceptSet } from '../store/db'
 import GraphPanel from '../graph/GraphPanel'
 import type { AnnotationRecord, SelectionInfo, Source } from '../types'
 
-type Tab = 'ask' | 'summary' | 'translate' | 'graph' | 'notes'
+type Tab = 'ask' | 'summary' | 'graph' | 'notes'
 
 interface Props {
   source: Source | null
@@ -28,7 +28,7 @@ interface Props {
   onGraphChange?: (g: ConceptGraph) => void // 当前图谱变化（供"概念探索"全屏页作为起点）
 }
 
-interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph; direction?: string; qaId?: string }
+interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph; qaId?: string }
 function labelOf(): string { const c = aiConfig(); return (PROVIDERS.find(p => p.id === c.provider)?.name ?? 'AI') + (c.model ? ' · ' + c.model : '') }
 
 /** 轻量 Markdown 渲染：**粗体**、*斜体*、`代码`、# 标题、- / 1. 列表、空行分段 */
@@ -56,7 +56,6 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [cfgLabel, setCfgLabel] = useState(() => labelOf())
-  const [translatePref, setTranslatePref] = useState<TranslatePref>((localStorage.getItem('ks.translate.target') as TranslatePref) || 'auto')
   const [runs, setRuns] = useState<Run[]>([])
   const [graphs, setGraphs] = useState<ConceptGraph[]>([])
   const [graphSel, setGraphSel] = useState<string | null>(null)
@@ -93,13 +92,11 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
     if (t !== 'ask' && !sel) { pushHint('请先在正文中选中一段文字，再使用这个功能。'); return }
     const text = sel?.text ?? ''
     const q = t === 'ask' ? (question ?? input) : undefined
-    const dir = t === 'translate' ? translationTargetFor(text, translatePref) : null
     const messages = t === 'ask' ? askPrompt({ selectedText: text }, q ?? '')
       : t === 'summary' ? summaryPrompt({ selectedText: text })
-      : t === 'translate' ? translatePrompt({ selectedText: text, targetLanguage: dir!.target, sourceLanguage: dir!.source })
       : extractPrompt({ selectedText: text })
     const id = runs.length
-    setRuns(r => [...r, { tab: t, question: q, text: '', done: false, direction: dir ? `${dir.source} → ${dir.target}` : undefined }])
+    setRuns(r => [...r, { tab: t, question: q, text: '', done: false }])
     setBusy(true)
     const ctrl = new AbortController()
     abortRef.current = ctrl
@@ -111,7 +108,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
       const full = await streamChat(messages, { mode, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: t === 'graph', signal: ctrl.signal, onDelta: d => setRuns(r => r.map((x, i) => i === id ? { ...x, text: x.text + d } : x)) })
       const ms = Math.round(performance.now() - t0)
       if (t === 'ask') { const row = await saveQA(anchorId, q ?? '', full, cfg.model, mode); setRuns(r => r.map((x, i) => i === id ? { ...x, qaId: row.id } : x)) }
-      if (t === 'summary' || t === 'translate') await saveExtraction(anchorId, t, JSON.stringify({ text: full }))
+      if (t === 'summary') await saveExtraction(anchorId, t, JSON.stringify({ text: full }))
       if (t === 'graph') {
         try {
           const graph = parseConceptGraph(full)
@@ -137,23 +134,18 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
   return (
     <aside className="panel">
       <div className="ptabs" id="ptabs">
-        {(['ask', 'summary', 'translate', 'graph', 'notes'] as Tab[]).map(t => (
+        {(['ask', 'summary', 'graph', 'notes'] as Tab[]).map(t => (
           <button key={t} data-tab={t} className={tab === t ? 'on' : ''} onClick={() => onTab(t)}>
-            {{ ask: '对话', summary: '摘要', translate: '翻译', graph: '概念', notes: `笔记${annotations.length ? ' ' + annotations.length : ''}` }[t]}
+            {{ ask: '对话', summary: '摘要', graph: '概念', notes: `笔记${annotations.length ? ' ' + annotations.length : ''}` }[t]}
           </button>
         ))}
       </div>
       <div className="pscope">
         <span className={'mode ' + mode} title="AI 配置在左上角「个人知识系统」→ 设置">● {mode === 'mock' ? '模拟模式' : cfgLabel}</span>
-        <label className="tpref" title="自动：中文译成英文，其他语言一律译成中文">译为
-          <select id="translateTarget" value={translatePref} onChange={e => { const v = e.target.value as TranslatePref; setTranslatePref(v); localStorage.setItem('ks.translate.target', v) }}>
-            <option value="auto">自动</option><option value="中文">中文</option><option value="英文">英文</option>
-          </select>
-        </label>
       </div>
       <div className="pbody" ref={bodyRef} id="pbody">
         {tab !== 'notes' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}
-        {tab !== 'notes' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}{tab === 'translate' && <span className="dir">　翻译方向：{translationTargetFor(sel.text, translatePref).source} → {translationTargetFor(sel.text, translatePref).target}</span>}</span></div>}
+        {tab !== 'notes' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
         {tab === 'graph' && (
           <GraphPanel graphs={graphs} selected={graphSel} onSelect={setGraphSel}
             onBack={i => { setGraphs(graphs.slice(0, i + 1)); setGraphSel(null) }}
@@ -193,7 +185,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
           <div className="run" key={i} data-run={r.tab}>
             {r.hint && <div className="hintbox">{r.hint}</div>}
             {r.question && <div className="q">{r.question}</div>}
-            {r.direction && <div className="dirline">翻译方向：{r.direction}</div>}
+
             {r.graph ? (
               <div className="ok" id="graphDone">✓ 已生成图谱：中心「{r.graph.center}」，{r.graph.concepts.length} 个概念。点击节点查看详情，「继续展开」可再抽一层。</div>
             ) : (r.text || !r.done) ? <div className="txt md">{renderMd(r.text)}{!r.done && <span className="caret">▍</span>}</div> : null}

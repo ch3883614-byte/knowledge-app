@@ -245,33 +245,25 @@ async def main():
                 cols.setdefault(x, []).append((y, it['str']))
             lines = [''.join(s for _, s in sorted(v, key=lambda t: -t[0])) for k, v in sorted(cols.items(), key=lambda kv: -kv[0])]
             results['jp_matches_expected'] = lines == JP_COLS
-            # 日文 → 翻译方向应为 日文 → 中文
-            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(spans[Math.min(4,spans.length-1)].firstChild, 1); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
+            # 日文 PDF：选中 → 提问（翻译已改为正文「对照翻译」开关，仅 EPUB）
+            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0);
+                r.setEnd(spans[Math.min(4,spans.length-1)].firstChild, 1); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
             await pg.wait_for_timeout(300)
             if await pg.is_visible('.selmenu'):
-                ext0 = (await pg.evaluate('window.__db.counts()'))['extractions']
-                await pg.click('.selmenu button[data-act="translate"]')
-                for _ in range(200):
-                    if (await pg.evaluate('window.__db.counts()'))['extractions'] >= ext0 + 1: break
-                    await pg.wait_for_timeout(100)
-                await pg.click('#ptabs button[data-tab="translate"]'); await pg.wait_for_timeout(300)
-                results['translate_ja_dir'] = (await pg.text_content('.run .dirline')) or ''
-                results['translate_ja_to_zh'] = '福柯' in ((await pg.text_content('.run .txt')) or '')
-            # 英文 PDF → 翻译应译成中文
+                await pg.click('.selmenu button[data-act="ask"]'); await pg.wait_for_timeout(2500)
+                results['jp_pdf_ask_run'] = await pg.is_visible('[data-run="ask"]')
+            # 英文 PDF：选中 → 提问
             await pg.click('[data-sample="sample_en.pdf"]')
             for _ in range(100):
                 if await pg.evaluate('window.__pdfReady'): break
                 await pg.wait_for_timeout(100)
             await pg.wait_for_timeout(400)
-            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(spans[Math.min(3,spans.length-1)].firstChild, 3); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
+            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0);
+                r.setEnd(spans[Math.min(3,spans.length-1)].firstChild, 3); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
             await pg.wait_for_timeout(300)
             if await pg.is_visible('.selmenu'):
-                await pg.click('.selmenu button[data-act="translate"]')
-                for _ in range(200):
-                    if (await pg.evaluate('window.__db.counts()'))['extractions'] >= ext_before + 1: break
-                    await pg.wait_for_timeout(100)
-                await pg.click('#ptabs button[data-tab="translate"]'); await pg.wait_for_timeout(300)
-                results['translate_en_to_zh'] = '福柯' in ((await pg.text_content('.run .txt')) or '')
+                await pg.click('.selmenu button[data-act="ask"]'); await pg.wait_for_timeout(2500)
+                results['en_pdf_ask_run'] = await pg.is_visible('[data-run="ask"]')
             # 多页 PDF：可滚动、按钮翻页、键盘翻页、双击选词后菜单保持且可提问
             await pg.click('[data-sample="sample_multi.pdf"]')
             for _ in range(150):
@@ -354,14 +346,31 @@ async def main():
             w1 = await pg.evaluate("document.querySelector('#reader').getBoundingClientRect().width")
             results['hide_side_keeps_reader'] = w1 >= w0
             await pg.click('#togSide'); await pg.wait_for_timeout(300)
-            # 收起右侧面板 → 选中 → 翻译 → 面板自动展开并显示结果；高亮则不展开
+            # 收起右侧面板 → 选中 → 摘要 → 面板自动展开并显示结果；高亮则不展开
             await pg.click('#togPanel'); await pg.wait_for_timeout(300)
             results['panel_hidden_before'] = not (await pg.is_visible('.panel'))
             fr3 = [f for f in pg.frames if f != pg.main_frame][-1]
             await fr3.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
-            await pg.click('.selmenu button[data-act="translate"]'); await pg.wait_for_timeout(2500)
+            await pg.click('.selmenu button[data-act="summary"]'); await pg.wait_for_timeout(2500)
             results['panel_auto_shown'] = await pg.is_visible('.panel')
-            results['panel_auto_translate_run'] = await pg.is_visible('[data-run="translate"]')
+            results['panel_auto_summary_run'] = await pg.is_visible('[data-run="summary"]')
+            # 对照翻译（段落对照）：开关 → 译文行出现并完成 → 关闭移除 → 再开直接读缓存
+            results['panel_tabs_four'] = [t.strip() for t in await pg.eval_on_selector_all('#ptabs button', 'e=>e.map(b=>b.textContent)')]
+            results['menu_no_translate'] = '翻译' not in ''.join(await pg.eval_on_selector_all('.selmenu button', 'e=>e.map(b=>b.textContent)'))
+            await pg.click('#trToggle'); await pg.wait_for_timeout(400)
+            fr4 = [f for f in pg.frames if f != pg.main_frame][-1]
+            results['tr_lines_pending'] = await fr4.evaluate("document.querySelectorAll('.ks-tr.pending').length")
+            for _ in range(150):
+                if (await fr4.evaluate("document.querySelectorAll('.ks-tr:not(.pending)').length")) > 0: break
+                await pg.wait_for_timeout(100)
+            results['tr_lines_done'] = await fr4.evaluate("document.querySelectorAll('.ks-tr:not(.pending)').length")
+            results['tr_done_text'] = ((await fr4.evaluate("document.querySelector('.ks-tr:not(.pending)')?.textContent") or ''))[:12]
+            results['tr_status'] = (await pg.text_content('#trStatus')) or ''
+            await pg.click('#trToggle'); await pg.wait_for_timeout(300)
+            results['tr_lines_after_off'] = await fr4.evaluate("document.querySelectorAll('.ks-tr').length")
+            await pg.click('#trToggle'); await pg.wait_for_timeout(400)
+            results['tr_cached_on_reopen'] = await fr4.evaluate("document.querySelectorAll('.ks-tr:not(.pending)').length")
+            await pg.click('#trToggle')
             await pg.click('#togPanel'); await pg.wait_for_timeout(300)
             await fr3.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
             await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(400)

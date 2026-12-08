@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS favorites (
   note TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS translations (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL,
+  href TEXT NOT NULL,
+  key TEXT NOT NULL,            -- href|正文哈希
+  src TEXT NOT NULL,
+  dst TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(source_id, key)
+);
 CREATE TABLE IF NOT EXISTS concepts (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

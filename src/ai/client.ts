@@ -130,6 +130,10 @@ function mockAnswerFor(messages: ChatMessage[]): string {
     return `综合这些材料，可以把分歧归为三点：\n\n1. **"正常"作为权力的杠杆**：福柯把可测量的标准视为规训的核心，而不是补充 [来源：${src}]；\n2. **从外在规训到自我驱动**：韩炳哲认为绩效主体把外部命令内化为自愿的自我优化，这是对福柯的承接与修正 [AI 延伸]；\n3. **共同点**：两者都把权力理解为对身体的安排，而非自上而下的禁止 [来源：${src}]。\n\n（模拟回答 · 正式版会按材料逐条标注来源）`
   }
   if (last.includes('只输出 JSON')) {
+    if (last.includes('数组长度必须等于')) {
+      const items = [...last.matchAll(/^\[(\d+)\] (.+)$/gm)].map(m => m[2])
+      return JSON.stringify({ t: items.map(x => '[译文] ' + x) })
+    }
     const quoted = (last.match(/「(.+?)」/) || [])[1] ?? '选中文本'
     const center = last.includes('最核心的概念') ? '规训权力' : quoted
     const alt = !last.includes('最核心的概念') && quoted !== '规训权力'

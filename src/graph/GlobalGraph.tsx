@@ -170,7 +170,7 @@ export default function GlobalGraph({ seed, onClose, onChanged }: Props) {
           onMouseDown={e => { const r = svgRef.current!.getBoundingClientRect(); dragRef.current = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, w: r.width, h: r.height } }}
           onMouseMove={e => { const d = dragRef.current; if (!d) return; setView(v => ({ ...v, x: d.ox + (e.clientX - d.sx) * (W / d.w), y: d.oy + (e.clientY - d.sy) * (H / d.h) })) }}
           onMouseUp={() => { dragRef.current = null }} onMouseLeave={() => { dragRef.current = null }}
-          onClick={(e) => { if (!(e.target as Element).closest('.gnode')) setSel(null) }}>
+          onClick={(e) => { const t = e.target as Element | null; if (!(t && typeof t.closest === 'function' && t.closest('.gnode'))) setSel(null) }}>
           <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
             {edges.map((e, i) => {
               const a = byName.get(e.a), b = byName.get(e.b); if (!a || !b) return null

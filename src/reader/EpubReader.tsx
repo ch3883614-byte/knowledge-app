@@ -17,7 +17,16 @@ interface Props {
   onAnnotationClick?: (cfi: string) => void
   onReady: (api: ReaderApi) => void
   theme?: { bg: string; fg?: string } // 阅读背景（设置页可选）
+  translation?: { on: boolean; target: string } // 整页对照翻译开关与目标语言
+  translations?: Record<string, string> // 已缓存译文：key → 译文
+  onNeedTranslation?: (items: Array<{ href: string; key: string; text: string }>) => void
 }
+export interface TrItem { href: string; key: string; text: string }
+const trRef = { current: { on: false, target: '中文', cache: {} as Record<string, string>, need: undefined as undefined | ((items: TrItem[]) => void), refresh: () => {} } }
+const BLOCK_SEL = 'p, li, blockquote, h1, h2, h3, h4, dt, dd'
+const hashText = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) }
+/** 文档内可翻译的段落（最内层块，文本 ≥ 2 字） */
+const blocksOf = (doc: Document) => Array.from(doc.querySelectorAll<HTMLElement>(BLOCK_SEL)).filter(el => !el.querySelector(BLOCK_SEL) && (el.textContent || '').trim().length >= 2)
 type ThemeSpec = { bg: string; fg?: string }
 const themeRef: { current: ThemeSpec } = { current: { bg: '#FFFFFF' } }
 const cssFor = (size: number, theme = themeRef.current) => `
@@ -30,11 +39,21 @@ const cssFor = (size: number, theme = themeRef.current) => `
   body { color: #1A2029; }
   p { text-align: justify; }
   img, svg, video { max-width: 100% !important; height: auto !important; }
+  .ks-tr { margin: 2px 0 12px; padding-left: 10px; border-left: 2px solid #E3E7ED; color: #6B7280; font-size: 0.9em !important; line-height: 1.75 !important; }
+  .ks-tr.pending { opacity: .55; font-style: italic; cursor: pointer; }
+  .ks-tr.err { color: #B45309; cursor: pointer; }
 `
 
-export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme }: Props) {
+export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme, translation, translations, onNeedTranslation }: Props) {
   const applyThemeRef = useRef<(t: ThemeSpec) => void>(() => {})
   useEffect(() => { themeRef.current = theme ?? { bg: '#FFFFFF' }; applyThemeRef.current(themeRef.current) }, [theme])
+  // 对照翻译：开关 / 缓存变化时刷新所有已加载章节
+  useEffect(() => {
+    trRef.current.on = !!translation?.on; trRef.current.target = translation?.target ?? '中文'
+    trRef.current.cache = translations ?? {}; trRef.current.need = onNeedTranslation
+    const t = setTimeout(() => trRef.current.refresh(), 50)
+    return () => clearTimeout(t)
+  }, [translation?.on, translation?.target, translations, onNeedTranslation])
   const hostRef = useRef<HTMLDivElement>(null)
   const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick })
   cbRef.current = { onSelect, onRelocate, onAnnotationClick }
@@ -72,9 +91,56 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
       else detail.draw(Overlayer.highlight, { color })
     }
 
+    const hrefOf = (index: number) => { try { return String(view.renderer?.getSrc?.(index) ?? index) } catch { return String(index) } }
+    // 整页对照翻译：为每个段落注入 / 更新 / 移除译文行；未缓存的段落进入待译列表
+    const renderTranslations = (doc: Document, index: number) => {
+      const st = trRef.current; const href = hrefOf(index)
+      const pend: TrItem[] = []
+      for (const el of blocksOf(doc)) {
+        const text = (el.textContent || '').trim()
+        const key = `${href}|${hashText(text)}`
+        let line = el.nextElementSibling as HTMLElement | null
+        if (line && !line.classList.contains('ks-tr')) line = null
+        if (!st.on) { line?.remove(); continue }
+        if (!line) { line = doc.createElement('div'); line.className = 'ks-tr'; el.after(line) }
+        const dst = st.cache[key]
+        if (dst && dst !== '__err__') { line.textContent = dst; line.className = 'ks-tr'; line.title = '' }
+        else if (dst === '__err__') { line.textContent = '翻译失败，点击重试'; line.className = 'ks-tr err'; line.title = text }
+        else { line.textContent = '译…'; line.className = 'ks-tr pending'; line.title = text; pend.push({ href, key, text }) }
+      }
+      ;(doc as any).__ksPending = pend
+    }
+    const requestVisible = (doc: Document) => {
+      const st = trRef.current; if (!st.on || !st.need) return
+      const pend: TrItem[] = ((doc as any).__ksPending ?? []) as TrItem[]
+      const inflight = ((doc as any).__ksInflight ??= new Set<string>()) as Set<string>
+      const vh = doc.defaultView?.innerHeight || 800
+      const items: TrItem[] = []
+      for (const it of pend) {
+        if (inflight.has(it.key)) continue
+        const el = Array.from(doc.querySelectorAll<HTMLElement>('.ks-tr')).find(x => x.title === it.text)
+        const r = el?.getBoundingClientRect(); if (!r) continue
+        if (r.top < vh * 2.2 && r.bottom > -vh) { inflight.add(it.key); items.push(it) }
+      }
+      if (items.length) st.need(items)
+    }
+    const applyTranslationsAll = () => { for (const c of view.renderer?.getContents?.() ?? []) renderTranslations(c.doc, c.index); requestAll() }
+    const requestAll = () => { for (const c of view.renderer?.getContents?.() ?? []) requestVisible(c.doc) }
+    trRef.current.refresh = applyTranslationsAll
+    const onTrClick = (e: Event) => {
+      const t = e.target as HTMLElement; if (!t.classList?.contains('ks-tr') || !t.title) return
+      const doc = t.ownerDocument; const href = hrefOf((doc as any).__ksIndex ?? 0)
+      trRef.current.need?.([{ href, key: `${href}|${hashText(t.title)}`, text: t.title }])
+    }
+
     const attachDoc = (doc: Document, index: number) => {
       if (!doc || (doc as any).__ksHooked) return
       ;(doc as any).__ksHooked = true
+      ;(doc as any).__ksIndex = index
+      doc.addEventListener('click', onTrClick)
+      let trTimer: ReturnType<typeof setTimeout> | null = null
+      doc.addEventListener('scroll', () => { if (!trRef.current.on) return; if (trTimer) return; trTimer = setTimeout(() => { trTimer = null; requestVisible(doc) }, 350) })
+      setTimeout(() => { renderTranslations(doc, index); requestVisible(doc) }, 60)
       doc.addEventListener('pointerup', () => {
         const sel = doc.getSelection()
         if (!sel || sel.isCollapsed) return
@@ -105,6 +171,7 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     view.addEventListener('relocate', (e: any) => {
       const d = e.detail || {}
       cbRef.current.onRelocate?.({ cfi: d.cfi ?? '', fraction: d.fraction ?? 0, label: d.tocItem?.label ?? '' })
+      if (trRef.current.on) setTimeout(requestAll, 120)
     })
     view.addEventListener('draw-annotation', (e: any) => drawAnnotation(e.detail))
     view.addEventListener('show-annotation', (e: any) => cbRef.current.onAnnotationClick?.(e.detail?.value))

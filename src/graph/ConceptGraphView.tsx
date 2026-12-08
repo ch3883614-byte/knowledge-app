@@ -34,7 +34,8 @@ export default function ConceptGraphView({ graph, selected, onSelect, faint, hid
     setView({ x: mx - (mx - view.x) * k2 / view.k, y: my - (my - view.y) * k2 / view.k, k: k2 })
   }
   const onMouseDown = (e: React.MouseEvent) => {
-    if ((e.target as Element).closest('.gnode')) return
+    const t = e.target as Element | null
+    if (t && typeof t.closest === 'function' && t.closest('.gnode')) return
     e.preventDefault()
     const rect = svgRef.current!.getBoundingClientRect()
     const d = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, w: rect.width, h: rect.height }

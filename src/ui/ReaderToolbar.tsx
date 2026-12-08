@@ -11,9 +11,14 @@ interface Props {
   onFont: (delta: number) => void
   onPdfScale: (factor: number) => void
   onFlow: (f: 'scrolled' | 'paginated') => void
+  trOn?: boolean
+  trTarget?: string // auto | 中文 | 英文
+  trStatus?: string
+  onTrToggle?: () => void
+  onTrTarget?: (v: string) => void
 }
 
-export default function ReaderToolbar({ api, isPdf, fontSize, pdfScale, flow, loc, onFont, onPdfScale, onFlow }: Props) {
+export default function ReaderToolbar({ api, isPdf, fontSize, pdfScale, flow, loc, onFont, onPdfScale, onFlow, trOn, trTarget, trStatus, onTrToggle, onTrTarget }: Props) {
   const toc = api?.toc ?? []
   return (
     <div className="rtoolbar" id="rtoolbar">
@@ -28,6 +33,15 @@ export default function ReaderToolbar({ api, isPdf, fontSize, pdfScale, flow, lo
       <button id="fontPlus" className="tb" title="放大字号" onClick={() => isPdf ? onPdfScale(1.15) : onFont(1)}>A＋</button>
       {!isPdf && (
         <button id="flowToggle" className="tb" onClick={() => onFlow(flow === 'scrolled' ? 'paginated' : 'scrolled')} title="切换滚动 / 翻页">{flow === 'scrolled' ? '滚动' : '翻页'}</button>
+      )}
+      {!isPdf && onTrToggle && (
+        <span className="trGroup" id="trGroup">
+          <button id="trToggle" className={'tb tr ' + (trOn ? 'on' : '')} title="在每段原文下方显示译文，随滚动按需生成" onClick={onTrToggle}>对照翻译{trOn ? ' ●' : ''}</button>
+          {trOn && <select id="trTarget" className="trSel" value={trTarget} onChange={e => onTrTarget?.(e.target.value)} title="自动：中文译成英文，其他语言译成中文">
+            <option value="auto">自动</option><option value="中文">中文</option><option value="英文">英文</option>
+          </select>}
+          {trOn && trStatus && <span className="trStatus" id="trStatus">{trStatus}</span>}
+        </span>
       )}
       {api && (
         <>

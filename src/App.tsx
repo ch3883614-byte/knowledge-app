@@ -9,12 +9,13 @@ import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, de
   listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph,
   listTopics, renameTopic, deleteTopic, classifiedItems, setTopicFor, type Topic, type ClassifiedItem } from './store/db'
 import { classifyPending } from './ai/classify'
-import { detectMode, aiConfig } from './ai/client'
+import { detectMode, aiConfig, streamChat } from './ai/client'
 import TopicPage from './ui/TopicPage'
 import GlobalGraph from './graph/GlobalGraph'
 import SearchOverlay from './ui/SearchOverlay'
 import RecordsPage, { type RecordsKind } from './ui/RecordsPage'
-import { buildExport, type SearchHit } from './store/db'
+import { buildExport, getTranslations, saveTranslation, logOp, type SearchHit } from './store/db'
+import { translateBatchPrompt, translationTargetFor } from './ai/prompts'
 import Drawer, { loadSettings, THEMES, type Settings } from './ui/Drawer'
 import { pickBookFile, openBookByPath } from './store/files'
 import { toOpenableFile } from './convert/converters'
@@ -24,7 +25,13 @@ import type { ConceptGraph } from './ai/validate'
 import './styles.css'
 
 interface Opened { file: File; source: Source }
-type Action = 'ask' | 'summary' | 'translate' | 'graph' | 'highlight' | 'underline' | 'note' | 'favorite'
+type Action = 'ask' | 'summary' | 'graph' | 'highlight' | 'underline' | 'note' | 'favorite'
+/** 解析批量译文：{"t":[...]}；长度不符时按行兜底 */
+function parseTranslationBatch(raw: string, n: number): string[] {
+  const text = raw.trim().replace(/^```json\s*/i, '').replace(/```\s*$/, '')
+  try { const obj = JSON.parse(text); const t = obj?.t ?? obj?.translations ?? obj; if (Array.isArray(t)) return t.map(x => String(x)) } catch { /* fallthrough */ }
+  return [...text.matchAll(/^\[?\d+\]?[.、:：]\s*(.+)$/gm)].map(m => m[1]).slice(0, n)
+}
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
 /** 可拖动的分割线：side='left' 调书架宽度，'right' 调 AI 面板宽度 */
@@ -64,6 +71,12 @@ export default function App() {
   const [lastGraph, setLastGraph] = useState<ConceptGraph | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [viewRecords, setViewRecords] = useState<RecordsKind | null>(null) // 非空时主区域显示记录页
+  // 整页对照翻译：开关 / 目标语言 / 已缓存译文
+  const [trOn, setTrOn] = useState(localStorage.getItem('ks.tr.on') === '1')
+  const [trTarget, setTrTarget] = useState<string>(localStorage.getItem('ks.translate.target') || 'auto')
+  const [translations, setTranslations] = useState<Record<string, string>>({})
+  const trInflight = useRef(new Set<string>())
+  const translationsRef = useRef(translations); translationsRef.current = translations
   const [drawerTab, setDrawerTab] = useState<'favorites' | 'settings'>('favorites')
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [settingsVersion, setSettingsVersion] = useState(0)
@@ -81,6 +94,29 @@ export default function App() {
   const saveLocTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const refresh = async () => setDbCounts(await counts())
+  // 切换书时载入该书的已缓存译文
+  useEffect(() => { const id = openedRef.current?.source.id; setTranslations({}); trInflight.current.clear(); if (id) getTranslations(id).then(setTranslations).catch(() => {}) }, [opened?.source.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const onNeedTranslation = async (items: Array<{ href: string; key: string; text: string }>) => {
+    const src = openedRef.current?.source; if (!src) return
+    const todo = items.filter(it => !trInflight.current.has(it.key) && !translationsRef.current[it.key]); if (!todo.length) return
+    todo.forEach(it => trInflight.current.add(it.key))
+    const cfg = aiConfig(); const mode = detectMode()
+    for (let i = 0; i < todo.length; i += 4) {
+      const chunk = todo.slice(i, i + 4)
+      const dir = translationTargetFor(chunk[0].text, trTarget as any)
+      const t0 = performance.now()
+      try {
+        const raw = await streamChat(translateBatchPrompt(chunk.map(c => c.text), dir.target, dir.source), { mode, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: true, onDelta: () => {} })
+        const arr: string[] = parseTranslationBatch(raw, chunk.length)
+        chunk.forEach((c, j) => { saveTranslation(src.id, c.href, c.key, c.text, arr[j] || '__err__').catch(() => {}) })
+        setTranslations(prev => { const n = { ...prev }; chunk.forEach((c, j) => { n[c.key] = arr[j] || '__err__' }); return n })
+        await logOp('translate-page', cfg.model, mode, Math.round(performance.now() - t0))
+      } catch (e) {
+        setTranslations(prev => { const n = { ...prev }; chunk.forEach(c => { n[c.key] = '__err__' }); return n })
+      } finally { chunk.forEach(c => trInflight.current.delete(c.key)) }
+    }
+  }
+  const trDoneCount = Object.values(translations).filter(v => v && v !== '__err__').length
   useEffect(() => {
     const st = settings
     localStorage.setItem('ks.ai.provider', st.provider); localStorage.setItem('ks.ai.base', st.baseUrl); localStorage.setItem('ks.ai.model', st.model)
@@ -155,7 +191,8 @@ export default function App() {
       refresh()
     })()
     const close = (e: PointerEvent) => {
-      const t = e.target as HTMLElement
+      const t = e.target as HTMLElement | null
+      if (!t || typeof t.closest !== 'function') return
       if (t.closest('.selmenu')) return
       if (t.closest('.reader-host')) return // 在正文里按下：可能是重新选择，交给 pointerup 判断
       setMenuVisible(false)
@@ -251,7 +288,7 @@ export default function App() {
     if (!opened) return
     if (!s.anchor.value && action !== 'ask') return
     // 需要在右侧面板展示结果的操作：面板收起时自动展开
-    if (action === 'ask' || action === 'summary' || action === 'translate' || action === 'graph' || action === 'note') setPanelOpen(true)
+    if (action === 'ask' || action === 'summary' || action === 'graph' || action === 'note') setPanelOpen(true)
     if (action === 'highlight' || action === 'underline') {
       const row = await addAnnotationRow({ source_id: opened.source.id, cfi: s.anchor.value, style: action, color: action === 'underline' ? UNDERLINE_COLOR : HIGHLIGHT_COLOR, text_excerpt: s.text, note: '' })
       setAnnotations(a => [...a, row])
@@ -313,7 +350,7 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.11 预览版</span>
+        <span className="tag">v0.12 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <button className="tog" id="globalGraphBtn" title="从一个概念出发，逐层展开（全屏）" onClick={() => setGlobalOpen(true)}>概念探索</button>
@@ -347,10 +384,14 @@ export default function App() {
           {opened && <ReaderToolbar api={readerApi} isPdf={!!isPdf} fontSize={fontSize} pdfScale={pdfScale} flow={flow} loc={loc}
             onFont={d => { const f = fontSize + d; setFontSize(f); apiRef.current?.setFontSize(f) }}
             onPdfScale={f => setPdfScale(s => clamp(s * f, 0.6, 3))}
-            onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }} />}
+            onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }}
+            trOn={trOn} trTarget={trTarget} trStatus={trOn ? `已译 ${trDoneCount} 段` : ''}
+            onTrToggle={() => setTrOn(v => { localStorage.setItem('ks.tr.on', v ? '0' : '1'); return !v })}
+            onTrTarget={v => { setTrTarget(v); localStorage.setItem('ks.translate.target', v) }} />}
           {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi} theme={THEMES.find(t => t.id === settings.theme) ?? THEMES[0]}
             onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
-            onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady} />}
+            onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady}
+            translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} />}
           {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             onPageChange={(cur, total) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); updateSourceLocation(src.id, `page:${cur}`) } }}

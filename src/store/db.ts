@@ -292,6 +292,19 @@ export async function classifiedItems(): Promise<ClassifiedItem[]> {
   return out
 }
 
+/* ---------- 段落对照翻译（缓存） ---------- */
+export async function getTranslations(sourceId: string): Promise<Record<string, string>> {
+  const d = await getDb(); const r = d.exec('SELECT key, dst FROM translations WHERE source_id=?', [sourceId])
+  const out: Record<string, string> = {}
+  for (const v of r[0]?.values ?? []) out[v[0]] = v[1]
+  return out
+}
+export async function saveTranslation(sourceId: string, href: string, key: string, src: string, dst: string) {
+  const d = await getDb()
+  d.run('INSERT OR REPLACE INTO translations (id,source_id,href,key,src,dst,created_at) VALUES (?,?,?,?,?,?,?)', [uid(), sourceId, href, key, src, dst, now()])
+  scheduleSave()
+}
+
 /* ---------- 全库搜索 ---------- */
 export type SearchKind = 'source' | 'annotation' | 'qa' | 'extraction' | 'concept' | 'topic'
 export interface SearchHit { kind: SearchKind; id: string; title: string; snippet: string; source_id: string | null; source_title: string; cfi: string | null; topic_id: string | null; created_at: string }
