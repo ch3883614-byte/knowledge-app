@@ -20,6 +20,9 @@ const SAMPLES = [
   { name: 'vertical_jp.pdf', label: '日文竖排示例 PDF（专项验证）', type: 'pdf' as const },
   { name: 'sample_en.pdf', label: 'English sample PDF（翻译方向测试）', type: 'pdf' as const },
   { name: 'sample_multi.pdf', label: '多页示例 PDF（翻页验证）', type: 'pdf' as const },
+  { name: 'sample.txt', label: 'TXT 示例（自动转 EPUB，按章节拆分）', type: 'epub' as const },
+  { name: 'sample_gbk.txt', label: 'GBK 编码 TXT（旧版记事本常见）', type: 'epub' as const },
+  { name: 'sample.docx', label: 'Word 示例 DOCX（标题 / 粗体 / 表格 / 图片）', type: 'epub' as const },
 ]
 
 export default function Sidebar({ sources, currentId, onOpenSample, onOpenFile, onOpenSource, onPickFile, topics, currentTopicId, onOpenTopic, onCreateTopic }: Props) {
@@ -41,11 +44,11 @@ export default function Sidebar({ sources, currentId, onOpenSample, onOpenFile, 
       {sources.length === 0 && <div className="muted">尚未导入</div>}
       {sources.map(s => (
         <div key={s.id} className={'item book' + (s.id === currentId ? ' on' : '')} data-source={s.id} onClick={() => onOpenSource(s.id)} title={s.file_path ? `点击打开\n${s.file_path}` : '点击打开'}>
-          <span>{s.title}</span><small>{s.type}</small>
+          <span>{s.title}</span><small>{(s.format || s.type).toUpperCase()}</small>
         </div>
       ))}
       <h4>导入</h4>
-      <button className="item file" id="importBtn" onClick={onPickFile}>打开本地 EPUB / PDF…</button>
+      <button className="item file" id="importBtn" onClick={onPickFile}>打开本地文件（EPUB / PDF / TXT / DOCX / MD）…</button>
       <div className="foot">v0.3 预览版 · 数据保存在本机数据文件夹<br />鼠标滚轮滚动阅读；选中文字后可高亮、下划线、记笔记、收藏</div>
     </aside>
   )

@@ -309,6 +309,24 @@ async def main():
             ti1 = (await pg.evaluate('window.__db.counts()'))['topic_items']
             await pg.click('#opTopic'); await pg.wait_for_timeout(800)
             results['topic_graph_added'] = (await pg.evaluate('window.__db.counts()'))['topic_items'] - ti1
+            # ---- TXT / GBK TXT / DOCX：本地转 EPUB 后打开，章节、粗体、表格、图片保留 ----
+            async def open_epub_sample(name):
+                await pg.click(f'[data-sample="{name}"]')
+                for _ in range(150):
+                    try:
+                        if await pg.evaluate("!!document.querySelector('foliate-view') && document.querySelector('foliate-view').renderer && document.querySelector('foliate-view').renderer.getContents().length"): return True
+                    except Exception: pass
+                    await pg.wait_for_timeout(100)
+                return False
+            results['txt_opened'] = await open_epub_sample('sample.txt'); await pg.wait_for_timeout(400)
+            results['txt_toc'] = await pg.eval_on_selector_all('#tocSelect option', 'e=>e.map(o=>o.textContent.trim())')
+            results['gbk_opened'] = await open_epub_sample('sample_gbk.txt'); await pg.wait_for_timeout(400)
+            results['gbk_decoded'] = await [f for f in pg.frames if f != pg.main_frame][-1].evaluate("document.body.innerText.includes('规训与权力')")
+            results['docx_opened'] = await open_epub_sample('sample.docx'); await pg.wait_for_timeout(400)
+            await pg.select_option('#tocSelect', index=2); await pg.wait_for_timeout(1500)
+            fr = [f for f in pg.frames if f != pg.main_frame][-1]
+            results['docx_rich'] = {'strong': await fr.evaluate("document.querySelectorAll('strong').length"), 'table': await fr.evaluate("document.querySelectorAll('table').length"), 'img': await fr.evaluate("document.querySelectorAll('img').length")}
+            results['bookshelf_formats'] = await pg.eval_on_selector_all('.side .book small', 'e=>e.map(x=>x.textContent)')
             results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:

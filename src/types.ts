@@ -8,6 +8,7 @@ export interface Source {
   language: string
   file_path: string | null
   imported_at: string
+  format?: string // 原始格式：epub / pdf / txt / docx / md（txt 等已转为 epub 打开）
 }
 
 export type AnchorType = 'cfi' | 'page' | 'timestamp' | 'note'

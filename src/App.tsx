@@ -9,7 +9,8 @@ import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, de
   listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph,
   listTopics, addTopic, updateTopic, deleteTopic, addToTopic, removeTopicItem, describeTopicItems, linkConceptSetToTopic, type Topic, type TopicItemInfo } from './store/db'
 import TopicPage from './ui/TopicPage'
-import { pickBookFile, readFileByPath } from './store/files'
+import { pickBookFile, openBookByPath } from './store/files'
+import { toOpenableFile } from './convert/converters'
 import { saveConceptSet } from './store/db'
 import type { AnnotationRecord, FavoriteRecord, LocationInfo, ReaderApi, SelectionInfo, Source, SourceType } from './types'
 import type { ConceptGraph } from './ai/validate'
@@ -102,9 +103,9 @@ export default function App() {
 
   const loadAnns = async (sourceId: string) => setAnnotations(await listAnnotations(sourceId))
 
-  const openFile = async (file: File, type: SourceType, title: string, language: string, existing?: Source, path: string | null = null) => {
+  const openFile = async (file: File, type: SourceType, title: string, language: string, existing?: Source, path: string | null = null, format: string = type) => {
     let src = existing ?? null
-    if (!src) src = await addSource({ type, title, language, file_path: path })
+    if (!src) src = await addSource({ type, title, language, file_path: path, format } as any)
     filesById.current.set(src.id, file)
     setViewTopicId(null) // 打开书时回到阅读视图
     if (!locById.current.has(src.id)) { const saved = await getSourceLocation(src.id); if (saved) locById.current.set(src.id, saved) }
@@ -118,15 +119,20 @@ export default function App() {
 
   const onSample = async (name: string, label: string, type: SourceType) => {
     const res = await fetch(`/samples/${name}`)
-    const blob = await res.blob()
-    await openFile(new File([blob], name, { type: blob.type }), type, label, name.includes('jp') ? 'ja' : 'zh')
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    try {
+      const r = toOpenableFile(name, bytes)
+      const fmt = name.split('.').pop() ?? 'epub'
+      await openFile(r.file, (r.file.name.endsWith('.pdf') ? 'pdf' : 'epub') as SourceType, label, name.includes('jp') ? 'ja' : (name.includes('_en') ? 'en' : 'zh'), undefined, null, fmt)
+    } catch (e: any) { alert(e.message) }
   }
 
   const onPickFile = async () => {
     const picked = await pickBookFile()
     if (!picked) return
-    const type = picked.file.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf'
-    await openFile(picked.file, type, picked.file.name.replace(/\.(epub|pdf)$/i, ''), 'zh', undefined, picked.path)
+    const type: SourceType = picked.format === 'pdf' ? 'pdf' : 'epub'
+    await openFile(picked.file, type, picked.title, 'zh', undefined, picked.path, picked.format)
+    if (picked.converted) setNotice(`已在本地把 ${picked.format.toUpperCase()} 转为 EPUB，所有标注功能可用`)
   }
 
   const openSourceById = async (id: string): Promise<boolean> => {
@@ -134,7 +140,7 @@ export default function App() {
     const src = sources.find(s => s.id === id)
     if (!src) return false
     let file = filesById.current.get(id) ?? null
-    if (!file && src.file_path) file = await readFileByPath(src.file_path)
+    if (!file && src.file_path) file = (await openBookByPath(src.file_path))?.file ?? null
     if (!file) return false
     await openFile(file, src.type, src.title, src.language ?? 'zh', src, src.file_path)
     return true
@@ -235,7 +241,7 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand">个人知识系统</span>
-        <span className="tag">v0.6 预览版</span>
+        <span className="tag">v0.7 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <label className="topicSel" title="当前议题：加入议题的内容都会归到这里">议题

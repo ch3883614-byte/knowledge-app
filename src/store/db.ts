@@ -19,7 +19,7 @@ export async function getDb() {
 
 /** 旧版本数据库补列（已存在则忽略） */
 function migrate() {
-  const cols = ['last_cfi']
+  const cols = ['last_cfi', 'format']
   for (const c of cols) {
     try { db.run(`ALTER TABLE sources ADD COLUMN ${c} TEXT`) } catch { /* 已存在 */ }
   }
@@ -44,8 +44,8 @@ const uid = () => crypto.randomUUID()
 export async function addSource(s: Omit<Source, 'id' | 'imported_at'>): Promise<Source> {
   const d = await getDb()
   const row: Source = { ...s, id: uid(), imported_at: now() }
-  d.run('INSERT INTO sources (id,type,title,language,file_path,imported_at) VALUES (?,?,?,?,?,?)',
-    [row.id, row.type, row.title, row.language, row.file_path, row.imported_at])
+  d.run('INSERT INTO sources (id,type,title,language,file_path,imported_at,format) VALUES (?,?,?,?,?,?,?)',
+    [row.id, row.type, row.title, row.language, row.file_path, row.imported_at, (s as any).format ?? null])
   scheduleSave()
   return row
 }
@@ -95,17 +95,17 @@ export async function counts(): Promise<Record<string, number>> {
 
 export async function listSources(): Promise<Source[]> {
   const d = await getDb()
-  const r = d.exec('SELECT id,type,title,language,file_path,imported_at FROM sources ORDER BY imported_at')
+  const r = d.exec('SELECT id,type,title,language,file_path,imported_at,format FROM sources ORDER BY imported_at')
   if (!r[0]) return []
-  return r[0].values.map((v: any[]) => ({ id: v[0], type: v[1], title: v[2], language: v[3], file_path: v[4], imported_at: v[5] }))
+  return r[0].values.map((v: any[]) => ({ id: v[0], type: v[1], title: v[2], language: v[3], file_path: v[4], imported_at: v[5], format: v[6] ?? v[1] }))
 }
 
 export async function getSource(id: string): Promise<Source | null> {
   const d = await getDb()
-  const r = d.exec('SELECT id,type,title,language,file_path,imported_at FROM sources WHERE id=?', [id])
+  const r = d.exec('SELECT id,type,title,language,file_path,imported_at,format FROM sources WHERE id=?', [id])
   if (!r[0]) return null
   const v = r[0].values[0]
-  return { id: v[0], type: v[1], title: v[2], language: v[3], file_path: v[4], imported_at: v[5] }
+  return { id: v[0], type: v[1], title: v[2], language: v[3], file_path: v[4], imported_at: v[5], format: v[6] ?? v[1] }
 }
 
 export async function listQA(): Promise<unknown[]> {
