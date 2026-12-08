@@ -78,7 +78,6 @@ export default function GraphPanel({ graphs, selected, onSelect, onBack, onExpan
         <div className="ops">
           {!core && <button id="opExpand" className="pri" disabled={busy} onClick={async () => { setBusy(true); try { await onExpand(cur!.name) } finally { setBusy(false) } }}>继续展开</button>}
           <button id="opSave" onClick={async () => { const n = await onSave(); setMsg(`已存入概念库：${n} 个新概念`) }}>存入概念库</button>
-          {onAddToTopic && <button id="opTopic" title={canTopic ? '把当前中心与概念加入当前议题' : '请先在顶部选择或新建一个议题'} onClick={async () => { if (!canTopic) { setMsg('请先在顶部选择或新建一个议题'); return } await onAddToTopic(); setMsg('已把当前图谱的概念加入议题') }}>概念加入议题</button>}
           <button id="opLocate" disabled={!canLocate} onClick={onLocate}>定位原文</button>
         </div>
       </div>

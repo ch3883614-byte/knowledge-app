@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { SelectionInfo } from '../types'
 
-type Action = 'ask' | 'summary' | 'translate' | 'graph' | 'highlight' | 'underline' | 'note' | 'favorite' | 'topic'
+type Action = 'ask' | 'summary' | 'translate' | 'graph' | 'highlight' | 'underline' | 'note' | 'favorite'
 
 interface Props {
   sel: SelectionInfo | null
@@ -12,7 +12,7 @@ interface Props {
 const ACTIONS: Array<{ id: Action; label: string; cls?: string }> = [
   { id: 'ask', label: '提问' }, { id: 'summary', label: '摘要' }, { id: 'translate', label: '翻译' }, { id: 'graph', label: '概念' },
   { id: 'highlight', label: '高亮', cls: 'mark' }, { id: 'underline', label: '下划线', cls: 'mark' }, { id: 'note', label: '笔记', cls: 'mark' },
-  { id: 'favorite', label: '★ 收藏', cls: 'fav' }, { id: 'topic', label: '加入议题', cls: 'fav' },
+  { id: 'favorite', label: '★ 收藏', cls: 'fav' },
 ]
 
 export default function SelectionMenu({ sel, onAction, onClose }: Props) {

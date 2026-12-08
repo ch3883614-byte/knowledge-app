@@ -4,8 +4,9 @@ import { streamChat, detectMode, DEFAULT_MODEL } from '../ai/client'
 import { askPrompt, summaryPrompt, translatePrompt, extractPrompt, translationTargetFor, type TranslatePref } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
 import { extractAroundPrompt } from '../ai/prompts'
-import { addAnchor, saveQA, saveExtraction, logOp, saveConceptSet } from '../store/db'
+import { addAnchor, saveQA, saveExtraction, logOp, saveConceptSet, type Topic, type ClassifiedItem } from '../store/db'
 import GraphPanel from '../graph/GraphPanel'
+import TopicTree from './TopicTree'
 import type { AnnotationRecord, FavoriteRecord, SelectionInfo, Source } from '../types'
 
 type Tab = 'ask' | 'summary' | 'translate' | 'graph' | 'notes' | 'favorites'
@@ -27,9 +28,13 @@ interface Props {
   initialGraph?: ConceptGraph | null
   onGraphSaved?: () => void
   onLocateCfi?: (cfi: string) => void
-  currentTopicId?: string | null
-  onAddToTopic?: (kind: 'favorite' | 'annotation' | 'qa', refId: string) => Promise<boolean>
-  onGraphToTopic?: (g: ConceptGraph) => Promise<void>
+  topics?: Topic[]
+  classified?: ClassifiedItem[]
+  classStatus?: string
+  onLocateClassified?: (item: ClassifiedItem) => void
+  onMoveClassified?: (item: ClassifiedItem, topicId: string) => void
+  onRenameTopic?: (id: string, name: string) => void
+  onDeleteTopic?: (id: string) => void
 }
 
 interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph; direction?: string; qaId?: string }
@@ -55,7 +60,8 @@ export function renderMd(text: string): ReactNode[] {
   return out
 }
 
-export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, favorites, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, onDeleteFavorite, onGoToFavorite, initialGraph, onGraphSaved, onLocateCfi, currentTopicId, onAddToTopic, onGraphToTopic }: Props) {
+export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, favorites, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, onDeleteFavorite, onGoToFavorite, initialGraph, onGraphSaved, onLocateCfi, topics, classified, classStatus, onLocateClassified, onMoveClassified, onRenameTopic, onDeleteTopic }: Props) {
+  const [favView, setFavView] = useState<'list' | 'topic'>('topic')
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [apiKey, setApiKey] = useState(localStorage.getItem('ks.ai.key') ?? '')
@@ -170,19 +176,29 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
             onSave={async () => { const n = await saveConceptSet(graphs[graphs.length - 1], source?.id ?? null, null); onGraphSaved?.(); return n }}
             onLocate={() => { if (graphAnchorCfi && onLocateCfi) onLocateCfi(graphAnchorCfi) }}
             canLocate={!!graphAnchorCfi && !!onLocateCfi}
-            large={graphLarge} onToggleLarge={() => setGraphLarge(v => !v)} canTopic={!!currentTopicId && !!onGraphToTopic} onAddToTopic={async () => { if (onGraphToTopic && graphs.length) await onGraphToTopic(graphs[graphs.length - 1]) }} />
+            large={graphLarge} onToggleLarge={() => setGraphLarge(v => !v)} />
         )}
         {tab === 'favorites' && (
           <div className="notes" id="favoritesTab">
+            <div className="favViewToggle" id="favViewToggle">
+              <button className={favView === 'topic' ? 'on' : ''} data-fav-view="topic" onClick={() => setFavView('topic')}>按议题整体</button>
+              <button className={favView === 'list' ? 'on' : ''} data-fav-view="list" onClick={() => setFavView('list')}>按时间列表</button>
+            </div>
+            {favView === 'topic' && topics && classified && (
+              <TopicTree topics={topics} items={classified} status={classStatus ?? ''}
+                onLocate={it => onLocateClassified?.(it)} onMove={(it, t) => onMoveClassified?.(it, t)} onRename={(id, n) => onRenameTopic?.(id, n)} onDelete={id => onDeleteTopic?.(id)} />
+            )}
+            {favView === 'list' && (<>
             <div className="hint">选中正文 → 菜单里点「★ 收藏」。下面是跨书的收藏，点击摘句即可打开所在的书并定位。</div>
             {favorites.length === 0 && <div className="muted">还没有收藏</div>}
             {favorites.map(f => (
               <div key={f.id} className="anno fav" data-fav={f.id}>
                 <div className="annoHead"><span className="badge fav">★ 收藏</span><span className="srcTitle" title={f.source_title}>{f.source_title.startsWith('《') ? f.source_title : `《${f.source_title}》`}</span><span className="when">{f.created_at.slice(0, 10)}</span></div>
                 <div className="excerpt favText" onClick={() => onGoToFavorite(f)}>{f.text_excerpt}</div>
-                <div className="annoOps">{onAddToTopic && <button className="tiny" data-add-topic="favorite" onClick={() => onAddToTopic('favorite', f.id)}>加入议题</button>}<button className="tiny" onClick={() => onGoToFavorite(f)}>定位</button><button className="tiny danger" data-unfav={f.id} onClick={() => onDeleteFavorite(f.id)}>取消收藏</button></div>
+                <div className="annoOps"><button className="tiny" onClick={() => onGoToFavorite(f)}>定位</button><button className="tiny danger" data-unfav={f.id} onClick={() => onDeleteFavorite(f.id)}>取消收藏</button></div>
               </div>
             ))}
+            </>)}
           </div>
         )}
         {tab === 'notes' && (
@@ -200,7 +216,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
               <div key={a.id} className={'anno' + (a.id === activeAnnotationId ? ' on' : '')} data-anno={a.id}>
                 <div className="annoHead"><span className={'badge ' + a.style}>{a.style === 'underline' ? '下划线' : '高亮'}</span><span className="excerpt" onClick={() => onGoToAnnotation(a)}>{a.text_excerpt.slice(0, 50)}{a.text_excerpt.length > 50 ? '…' : ''}</span></div>
                 <textarea className="annoNote" rows={2} placeholder="添加备注…" defaultValue={a.note} onBlur={e => { if (e.target.value !== (a.note ?? '')) onUpdateNote(a.id, e.target.value) }} />
-                <div className="annoOps">{onAddToTopic && <button className="tiny" data-add-topic="annotation" onClick={() => onAddToTopic('annotation', a.id)}>加入议题</button>}<button className="tiny" onClick={() => onGoToAnnotation(a)}>定位</button><button className="tiny danger" data-del={a.id} onClick={() => onDeleteAnnotation(a.id)}>删除</button></div>
+                <div className="annoOps"><button className="tiny" onClick={() => onGoToAnnotation(a)}>定位</button><button className="tiny danger" data-del={a.id} onClick={() => onDeleteAnnotation(a.id)}>删除</button></div>
               </div>
             ))}
           </div>
@@ -214,9 +230,6 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
               <div className="ok" id="graphDone">✓ 已生成图谱：中心「{r.graph.center}」，{r.graph.concepts.length} 个概念。点击节点查看详情，「继续展开」可再抽一层。</div>
             ) : (r.text || !r.done) ? <div className="txt md">{renderMd(r.text)}{!r.done && <span className="caret">▍</span>}</div> : null}
             {r.error && <div className="err">{r.error}</div>}
-            {r.tab === 'ask' && r.done && r.qaId && onAddToTopic && (
-              <div className="runOps"><button className="tiny" data-add-topic="qa" title={currentTopicId ? '把这条问答加入当前议题' : '请先在顶部选择议题'} onClick={() => onAddToTopic('qa', r.qaId!)}>加入议题</button></div>
-            )}
           </div>
         ))}
       </div>

@@ -77,10 +77,28 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       }
     }
 
-    // 根据当前选区计算「页码 + 偏移范围」
+    // 根据当前选区计算「页码 + 偏移范围」：起点与终点都按文本层真实字符偏移计算（含空白），避免只亮一半
+    const offsetIn = (n: Node | null, off: number) => {
+      const el = (n?.nodeType === 3 ? n.parentElement : (n as Element | null))?.closest('.textLayer span') as HTMLElement | null
+      if (!el) return null
+      const layer = el.closest('.textLayer')!
+      const spans = [...layer.querySelectorAll('span')] as HTMLElement[]
+      const idx = spans.indexOf(el)
+      let base = spans.slice(0, idx).reduce((s, x) => s + (x.textContent || '').length, 0)
+      if (n?.nodeType === 3 && n.parentElement === el) base += off
+      else if (n === el) { for (let i = 0; i < Math.min(off, el.childNodes.length); i++) base += (el.childNodes[i].textContent || '').length }
+      return { pageEl: el.closest('.pdfPage') as HTMLElement | null, pos: base }
+    }
     const getSelectionAnchor = (): SelectionInfo['anchor'] | null => {
       const sel = window.getSelection()
       if (!sel || sel.isCollapsed) return null
+      const a = offsetIn(sel.anchorNode, sel.anchorOffset), f = offsetIn(sel.focusNode, sel.focusOffset)
+      if (a?.pageEl && f?.pageEl) {
+        const pageNo = a.pageEl.dataset.page
+        const total = [...a.pageEl.querySelectorAll('.textLayer span')].reduce((s, x) => s + (x.textContent || '').length, 0)
+        const start = Math.min(a.pos, f.pos), end = a.pageEl === f.pageEl ? Math.max(a.pos, f.pos) : total
+        return { anchor_type: 'page', value: `pdf:page:${pageNo}:${start}-${Math.max(start + 1, end)}` }
+      }
       const node = sel.anchorNode as Node | null
       const span = node?.parentElement?.closest('.textLayer span') as HTMLElement | null
       const pageEl = node?.parentElement?.closest('.pdfPage') as HTMLElement | null
@@ -90,8 +108,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       if (base < 0) return null
       let start = spans.slice(0, base).reduce((n, s) => n + (s.textContent || '').length, 0)
       if (span.firstChild && sel.anchorNode === span.firstChild) start += sel.anchorOffset
-      // 结束位置：以选区 toString 的长度为准
-      const len = sel.toString().replace(/\s+/g, ' ').length
+      const len = sel.toString().length
       return { anchor_type: 'page', value: `pdf:page:${pageEl.dataset.page}:${start}-${start + Math.max(1, len)}` }
     }
 

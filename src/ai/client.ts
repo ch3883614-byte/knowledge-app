@@ -87,6 +87,28 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 function mockAnswerFor(messages: ChatMessage[]): string {
   const last = [...messages].reverse().find(m => m.role === 'user')?.content ?? ''
+  if (last.includes('待归类条目')) {
+    // 模拟归类：按关键词给出层级议题
+    const rules: Array<[RegExp, string[]]> = [
+      [/拉康|无意识|欲望|凝视|镜像|实在界|象征界|想象界|大他者/, ['精神分析', '拉康派']],
+      [/比昂|容器|α功能|容纳/, ['精神分析', '比昂派']],
+      [/弗洛伊德|释梦|驱力|俄狄浦斯/, ['精神分析', '弗洛伊德']],
+      [/女性|性别|父权|生育|身体政治|母职/, ['女性主义']],
+      [/宗教|神圣|信仰|教会|神学|祭祀/, ['宗教哲学']],
+      [/权力|规训|惩罚|监视|全景|正常化|酷刑/, ['政治哲学', '规训与权力']],
+      [/绩效|功绩|自我剥削|倦怠/, ['批判理论', '绩效社会']],
+      [/资本|劳动|商品|剩余价值|异化/, ['政治经济学']],
+    ]
+    const items: string[] = []
+    const re = /^\[(\d+)\]（来源：([^）]*)）(.*)$/gm
+    let m: RegExpExecArray | null
+    while ((m = re.exec(last))) items[Number(m[1]) - 1] = m[3]
+    const out = items.map((t, i) => {
+      const hit = rules.find(([r]) => r.test(t || ''))
+      return { n: i + 1, topic: hit ? hit[1] : ['泛读与杂记'], reason: '关键词匹配（模拟）' }
+    }).filter(x => !Number.isNaN(x.n))
+    return JSON.stringify({ items: out })
+  }
   if (last.includes('以下是我在议题')) {
     const src = ((last.match(/来源：([^）\n]+)/) || [])[1] || '材料').trim()
     return `综合这些材料，可以把分歧归为三点：\n\n1. **"正常"作为权力的杠杆**：福柯把可测量的标准视为规训的核心，而不是补充 [来源：${src}]；\n2. **从外在规训到自我驱动**：韩炳哲认为绩效主体把外部命令内化为自愿的自我优化，这是对福柯的承接与修正 [AI 延伸]；\n3. **共同点**：两者都把权力理解为对身体的安排，而非自上而下的禁止 [来源：${src}]。\n\n（模拟回答 · 正式版会按材料逐条标注来源）`

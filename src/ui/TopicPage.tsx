@@ -1,34 +1,29 @@
-// 议题页：材料 / 摘句与笔记 / 概念 / 问答 四个分区 + 跨材料提问（答案逐条标注来源）
+// 议题页：某个议题（含子议题）下的全部划线 / 批注 / 收藏，统一查看；可跨条目提问；可改名 / 删除
 import { useEffect, useRef, useState } from 'react'
 import { streamChat, detectMode, DEFAULT_MODEL } from '../ai/client'
 import { topicAskPrompt } from '../ai/prompts'
-import { saveQA, addToTopic, logOp, type Topic, type TopicItemInfo } from '../store/db'
+import { saveQA, logOp, type Topic, type ClassifiedItem } from '../store/db'
 import renderMd from './renderMd'
 
 interface Props {
   topic: Topic
-  items: TopicItemInfo[]
-  currentSourceId: string | null
-  currentSourceTitle: string | null
-  onRename: (name: string, note: string) => void
+  items: ClassifiedItem[]
+  onRename: (name: string) => void
   onDelete: () => void
-  onRemoveItem: (id: string) => void
-  onAddCurrentSource: () => void
-  onOpenSource: (id: string) => void
-  onChanged: () => void
+  onLocate: (item: ClassifiedItem) => void
 }
 
 interface TRun { q: string; text: string; done: boolean; error?: string }
 
-export default function TopicPage({ topic, items, currentSourceId, currentSourceTitle, onRename, onRemoveItem, onAddCurrentSource, onOpenSource, onChanged, onDelete }: Props) {
-  const [name, setName] = useState(topic.name), [note, setNote] = useState(topic.note)
+export default function TopicPage({ topic, items, onRename, onDelete, onLocate }: Props) {
+  const [name, setName] = useState(topic.name)
   const [q, setQ] = useState(''), [runs, setRuns] = useState<TRun[]>([]), [busy, setBusy] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { setName(topic.name); setNote(topic.note); setRuns([]) }, [topic.id])
+  useEffect(() => { setName(topic.name); setRuns([]) }, [topic.id])
   useEffect(() => { bodyRef.current?.scrollTo(0, bodyRef.current.scrollHeight) }, [runs])
 
-  const by = (k: string[]) => items.filter(i => k.includes(i.kind))
-  const sources = by(['材料']), excerpts = by(['摘句', '笔记', '划线']), concepts = by(['概念']), qas = by(['问答'])
+  const annotations = items.filter(i => i.kind === 'annotation'), favorites = items.filter(i => i.kind === 'favorite')
+  const sources = [...new Set(items.map(i => i.source_title).filter(Boolean))]
 
   const ask = async () => {
     const question = q.trim(); if (!question || busy) return
@@ -36,12 +31,11 @@ export default function TopicPage({ topic, items, currentSourceId, currentSource
     setRuns(r => [...r, { q: question, text: '', done: false }]); setBusy(true)
     const mode = detectMode(); const t0 = performance.now()
     try {
-      const blocks = await (await import('../store/db')).topicContext(topic.id)
-      if (!blocks.length) throw new Error('议题里还没有任何材料或摘句，先把一些内容加进来再提问。')
+      if (!items.length) throw new Error('这个议题下还没有内容。')
+      const blocks = items.map(i => ({ kind: i.label, source: i.source_title || '材料', text: i.text + (i.note ? `（我的笔记：${i.note}）` : '') }))
       const full = await streamChat(topicAskPrompt(question, blocks), { mode, apiKey: localStorage.getItem('ks.ai.key') ?? '', model: DEFAULT_MODEL, onDelta: d => setRuns(r => r.map((x, i) => i === id ? { ...x, text: x.text + d } : x)) })
-      const row = await saveQA(null, question, full, DEFAULT_MODEL, mode)
-      await addToTopic(topic.id, 'qa', row.id); await logOp('topic-ask', DEFAULT_MODEL, mode, Math.round(performance.now() - t0))
-      setRuns(r => r.map((x, i) => i === id ? { ...x, done: true } : x)); onChanged()
+      await saveQA(null, question, full, DEFAULT_MODEL, mode); await logOp('topic-ask', DEFAULT_MODEL, mode, Math.round(performance.now() - t0))
+      setRuns(r => r.map((x, i) => i === id ? { ...x, done: true } : x))
     } catch (e: any) { setRuns(r => r.map((x, i) => i === id ? { ...x, error: e.message, done: true } : x)) }
     finally { setBusy(false) }
   }
@@ -50,39 +44,29 @@ export default function TopicPage({ topic, items, currentSourceId, currentSource
     <div className="topicPage" id="topicPage">
       <div className="topicBody" ref={bodyRef}>
         <div className="topicHead">
+          <div className="crumbPath">{topic.path.split(' / ').map((p, i) => <span key={i}>{i > 0 && <span className="sep">›</span>}{p}</span>)}</div>
           <input id="topicName" className="tname" value={name} onChange={e => setName(e.target.value)} placeholder="议题名称" />
-          <textarea id="topicNote" className="tnote" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="这个议题在关心什么？（可选）" />
           <div className="tops">
-            <button className="primary" id="topicSave" onClick={() => onRename(name.trim() || topic.name, note.trim())}>保存</button>
-            <button className="tiny danger" id="topicDelete" onClick={() => { if (confirm('删除这个议题？议题下的条目引用会一并移除（书、摘句本身不删）。')) onDelete() }}>删除议题</button>
+            <button className="primary" id="topicSave" onClick={() => onRename(name.trim() || topic.name)}>保存名称</button>
+            <button className="tiny danger" id="topicDelete" onClick={() => { if (confirm('删除这个议题（含子议题）？其中的条目会变成未归类，稍后由 AI 重新归类。')) onDelete() }}>删除议题</button>
           </div>
+          <div className="muted">{items.length} 条 · 来自 {sources.length} 份材料{sources.length ? '：' + sources.map(s => `《${s}》`).join('、') : ''}</div>
         </div>
 
         <section className="tsec">
-          <h4>材料 <small>{sources.length}</small></h4>
-          {sources.length === 0 && <div className="muted">还没有材料。阅读时把当前的书加入议题，或从摘句、概念、问答侧加入。</div>}
-          {sources.map(s => <div key={s.id} className="titem"><span className="badge">书</span><span className="ttext link" onClick={() => onOpenSource(s.ref_id)}>{s.source}</span><button className="tiny danger" onClick={() => onRemoveItem(s.id)}>移除</button></div>)}
-          {currentSourceId && !sources.some(s => s.ref_id === currentSourceId) && <button className="tiny" id="topicAddCurrent" onClick={onAddCurrentSource}>把当前打开的《{currentSourceTitle}》加入议题</button>}
-        </section>
-
-        <section className="tsec">
-          <h4>跨材料提问</h4>
-          <div className="muted">基于这个议题里积累的摘句、笔记、概念和历史问答作答，每条要点标注来源。</div>
-          <div className="task"><input id="topicAsk" value={q} placeholder="例如：几份材料对「正常」的理解有什么分歧？" onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask() }} /><button id="topicAskBtn" className="primary" disabled={busy || !q.trim()} onClick={ask}>提问</button></div>
+          <h4>就这个议题提问</h4>
+          <div className="muted">基于下面的划线、批注与收藏作答，每条要点标注来源。</div>
+          <div className="task"><input id="topicAsk" value={q} placeholder="例如：这些材料之间有什么分歧？" onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask() }} /><button id="topicAskBtn" className="primary" disabled={busy || !q.trim()} onClick={ask}>提问</button></div>
           {runs.map((r, i) => <div className="run" key={i} data-topic-run>{r.q && <div className="q">{r.q}</div>}{(r.text || !r.done) ? <div className="txt md">{renderMd(r.text)}{!r.done && <span className="caret">▍</span>}</div> : null}{r.error && <div className="err">{r.error}</div>}</div>)}
         </section>
 
-        <section className="tsec"><h4>摘句与笔记 <small>{excerpts.length}</small></h4>
-          {excerpts.length === 0 && <div className="muted">阅读时选中文字 → 菜单里点「加入议题」，或在收藏、笔记页里点「加入议题」。</div>}
-          {excerpts.map(s => <div key={s.id} className="titem"><span className="badge">{s.kind}</span><span className="tsrc">《{s.source}》</span><span className="ttext">{s.text}</span><button className="tiny danger" onClick={() => onRemoveItem(s.id)}>移除</button></div>)}
+        <section className="tsec"><h4>划线与批注 <small>{annotations.length}</small></h4>
+          {annotations.length === 0 && <div className="muted">暂无</div>}
+          {annotations.map(it => <div key={it.id} className="titem clickable" onClick={() => onLocate(it)}><span className="badge">{it.label}</span><span className="tsrc">《{it.source_title}》</span><span className="ttext">{it.text}{it.note && <span className="tnote">　我的笔记：{it.note}</span>}</span></div>)}
         </section>
-        <section className="tsec"><h4>概念 <small>{concepts.length}</small></h4>
-          {concepts.length === 0 && <div className="muted">在图谱里点「概念加入议题」。</div>}
-          {concepts.map(s => <div key={s.id} className="titem"><span className="badge">概念</span><span className="ttext">{s.text}</span><span className="tsrc">{s.source}</span><button className="tiny danger" onClick={() => onRemoveItem(s.id)}>移除</button></div>)}
-        </section>
-        <section className="tsec"><h4>问答 <small>{qas.length}</small></h4>
-          {qas.length === 0 && <div className="muted">阅读时的提问可以在回答下方点「加入议题」。</div>}
-          {qas.map(s => <div key={s.id} className="titem"><span className="badge">问答</span><span className="ttext pre">{s.text}</span><button className="tiny danger" onClick={() => onRemoveItem(s.id)}>移除</button></div>)}
+        <section className="tsec"><h4>收藏 <small>{favorites.length}</small></h4>
+          {favorites.length === 0 && <div className="muted">暂无</div>}
+          {favorites.map(it => <div key={it.id} className="titem clickable" onClick={() => onLocate(it)}><span className="badge fav">收藏</span><span className="tsrc">《{it.source_title}》</span><span className="ttext">{it.text}</span></div>)}
         </section>
       </div>
     </div>

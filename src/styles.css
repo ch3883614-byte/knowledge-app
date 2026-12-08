@@ -104,6 +104,31 @@ foliate-view{display:block;height:100%}
 .task .primary:disabled{opacity:.4}
 .tiny.danger{color:#b42318}
 .runOps{margin-top:6px;display:flex;gap:6px}
+/* 议题树（AI 自动归类） */
+.favViewToggle{display:flex;gap:6px;margin-bottom:10px}
+.favViewToggle button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer;color:var(--sub)}
+.favViewToggle button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.cstatus{margin-left:6px;color:#8a5a00;font-weight:600}
+.tnode .trow{display:flex;align-items:center;gap:6px;padding:5px 4px;border-radius:6px}
+.tnode .trow:hover{background:#F6F7F9}
+.tnode .tw{border:0;background:transparent;width:16px;color:var(--sub);cursor:pointer;font-size:11px;padding:0}
+.tnode .tname{font-weight:600;font-size:13.5px}
+.tnode small{color:var(--sub)}
+.tnode .tops{margin-left:auto;display:flex;gap:4px;opacity:0;transition:opacity .12s}
+.tnode .trow:hover .tops{opacity:1}
+.tnode .tedit{font-size:13px;border:1px solid var(--line);border-radius:6px;padding:2px 6px;width:160px}
+.tirow{border-left:2px solid #EEF3FB;margin:2px 0 8px;padding:6px 8px;background:#fff;border-radius:0 8px 8px 0}
+.tirow .excerpt{cursor:pointer}
+.tirow .tnote{color:#8a5a00;font-size:12px;margin-top:3px}
+.tirow .tmove{max-width:170px}
+.side h4 .ai{font-weight:400;color:var(--sub);margin-left:4px;text-transform:none;letter-spacing:0}
+.side .item.topic.lv2{padding-left:22px;font-size:12.5px}
+.side .item.topic.lv3{padding-left:34px;font-size:12px;color:var(--sub)}
+.crumbPath{font-size:12px;color:var(--sub)}
+.crumbPath .sep{margin:0 4px}
+.titem.clickable{cursor:pointer}
+.titem.clickable:hover{border-color:var(--blue)}
+.titem .tnote{color:#8a5a00;font-size:12px}
 .run{margin-bottom:14px}
 .run .q{font-weight:600;margin-bottom:6px;background:#EEF3FB;border-radius:10px;padding:8px 12px;line-height:1.6}
 .run .txt.md{white-space:pre-wrap;font-family:inherit;line-height:1.8;font-size:13.5px;background:var(--bg2);border-radius:8px;padding:10px 12px}

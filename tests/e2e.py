@@ -109,7 +109,8 @@ async def main():
             await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
             await pg.click('.selmenu button[data-act="favorite"]'); await pg.wait_for_timeout(500)
             results['favorites_after_add'] = (await pg.evaluate('window.__db.counts()'))['favorites']
-            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(300)
+            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(200)
+            await pg.click('[data-fav-view="list"]'); await pg.wait_for_timeout(300)
             results['favorites_listed'] = await pg.eval_on_selector_all('#favoritesTab .anno.fav', 'e=>e.length')
             results['favorite_source_title'] = await pg.text_content('#favoritesTab .anno.fav .srcTitle')
             await pg.click('#favoritesTab .anno.fav .tiny:not(.danger)'); await pg.wait_for_timeout(600)
@@ -240,8 +241,8 @@ async def main():
                 results['translate_en_to_zh'] = '福柯' in ((await pg.text_content('.run .txt')) or '')
             # 多页 PDF：可滚动、按钮翻页、键盘翻页、双击选词后菜单保持且可提问
             await pg.click('[data-sample="sample_multi.pdf"]')
-            for _ in range(100):
-                if await pg.evaluate('window.__pdfReady'): break
+            for _ in range(150):
+                if (await pg.eval_on_selector_all('.pdfPage', 'e=>e.length')) >= 3: break
                 await pg.wait_for_timeout(100)
             await pg.wait_for_timeout(400)
             m = await pg.evaluate("(() => { const h=document.querySelector('.pdf-host'); return {pages: document.querySelectorAll('.pdfPage').length, client: h.clientHeight, scroll: h.scrollHeight}; })()")
@@ -266,49 +267,33 @@ async def main():
             results['progress_restored'] = results['progress_restored_cfi'] == last_cfi[:10]
             await pg.click('#ptabs button[data-tab="graph"]'); await pg.wait_for_timeout(400)
             results['graph_restored_on_reopen'] = (await pg.eval_on_selector_all('.gnode', 'e=>e.length')) >= 6
-            # ---- 议题：新建 → 选中加入议题 → 议题页加入材料 → 跨材料提问 → 图谱概念加入议题 ----
-            await pg.click('#ptabs button[data-tab="ask"]')
-            await pg.fill('#newTopic', '规训与绩效社会'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(500)
-            results['topic_page_opened'] = await pg.is_visible('#topicPage')
-            results['topic_select_options'] = await pg.eval_on_selector_all('#topicSelect option', 'e=>e.map(o=>o.textContent)')
-            await pg.click('[data-sample="sample.epub"]')
-            frame = None
-            for _ in range(100):
-                for f in pg.frames:
-                    if f != pg.main_frame:
-                        try:
-                            if await f.evaluate("() => document.querySelectorAll('p').length > 0"): frame = f; break
-                        except Exception: pass
-                if frame: break
-                await pg.wait_for_timeout(100)
-            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
-            await pg.click('.selmenu button[data-act="topic"]'); await pg.wait_for_timeout(500)
-            results['topic_add_notice'] = (await pg.text_content('#notice')) if await pg.is_visible('#notice') else ''
-            ti0 = (await pg.evaluate('window.__db.counts()'))['topic_items']
-            await pg.click('.side .item.topic'); await pg.wait_for_timeout(500)
-            await pg.click('#topicAddCurrent'); await pg.wait_for_timeout(500)
-            results['topic_material_added'] = (await pg.evaluate('window.__db.counts()'))['topic_items'] == ti0 + 1
-            await pg.fill('#topicAsk', '几份材料对「正常」的理解有什么分歧？'); await pg.click('#topicAskBtn')
-            for _ in range(200):
-                if '模拟回答' in ((await pg.text_content('[data-topic-run] .txt')) or ''): break
-                await pg.wait_for_timeout(100)
+            # ---- 议题：AI 自动归类（无需手动加入）；收藏页"按议题整体"树状浏览；菜单与顶部不再有手动归档入口 ----
+            results['menu_no_topic_action'] = '加入议题' not in (await pg.eval_on_selector_all('.selmenu button', 'e=>e.map(b=>b.textContent)') or [''])
+            for _ in range(160):
+                if (await pg.evaluate('window.__db.counts()'))['topics'] > 0: break
+                await pg.wait_for_timeout(250)
             await pg.wait_for_timeout(600)
-            results['topic_answer_has_source'] = '[来源：' in ((await pg.text_content('[data-topic-run] .txt')) or '')
-            results['topic_qa_saved'] = (await pg.evaluate('window.__db.counts()'))['qa'] >= 2
-            await pg.click('[data-sample="sample.epub"]'); await pg.wait_for_timeout(2000)
-            for f in pg.frames:
-                if f != pg.main_frame:
-                    try:
-                        if await f.evaluate("() => document.querySelectorAll('p').length > 0"): frame = f; break
-                    except Exception: pass
-            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
-            await pg.click('.selmenu button[data-act="graph"]')
-            for _ in range(200):
-                if await pg.is_visible('#graphDone'): break
+            results['auto_topics'] = await pg.eval_on_selector_all('.side .item.topic', 'e=>e.map(x=>x.textContent)')
+            results['no_topic_selector'] = not (await pg.is_visible('#topicSelect'))
+            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(400)
+            results['topic_tree_nodes'] = await pg.eval_on_selector_all('#topicTree .tnode > .trow .tname', 'e=>e.map(x=>x.textContent)')
+            results['topic_tree_items'] = await pg.eval_on_selector_all('#topicTree .tirow', 'e=>e.length')
+            results['topic_tree_badges'] = await pg.eval_on_selector_all('#topicTree .tirow .badge', 'e=>e.map(x=>x.textContent)')
+            results['topic_tree_sources'] = await pg.eval_on_selector_all('#topicTree .tirow .srcTitle', 'e=>e.map(x=>x.textContent)')
+            await pg.click('.side .item.topic.lv1'); await pg.wait_for_timeout(500)
+            results['topic_page_opened'] = await pg.is_visible('#topicPage')
+            results['topic_page_items'] = await pg.eval_on_selector_all('#topicPage .titem', 'e=>e.length')
+            # PDF 高亮：整段选区应全部覆盖（修复"只亮一半"）
+            await pg.click('[data-sample="sample_zh.pdf"]')
+            for _ in range(100):
+                if await pg.evaluate('window.__pdfReady'): break
                 await pg.wait_for_timeout(100)
-            ti1 = (await pg.evaluate('window.__db.counts()'))['topic_items']
-            await pg.click('#opTopic'); await pg.wait_for_timeout(800)
-            results['topic_graph_added'] = (await pg.evaluate('window.__db.counts()'))['topic_items'] - ti1
+            await pg.wait_for_timeout(300)
+            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const last=spans[spans.length-1]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(last.firstChild, (last.firstChild.textContent||'').length); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
+            await pg.wait_for_timeout(300)
+            n_spans = await pg.eval_on_selector_all('.textLayer span', 'e=>e.length')
+            await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(600)
+            results['pdf_full_range_highlight'] = [n_spans, await pg.eval_on_selector_all('.textLayer span.ks-hl', 'e=>e.length')]
             # ---- TXT / GBK TXT / DOCX：本地转 EPUB 后打开，章节、粗体、表格、图片保留 ----
             async def open_epub_sample(name):
                 await pg.click(f'[data-sample="{name}"]')

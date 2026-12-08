@@ -19,9 +19,9 @@ export async function getDb() {
 
 /** 旧版本数据库补列（已存在则忽略） */
 function migrate() {
-  const cols = ['last_cfi', 'format']
-  for (const c of cols) {
-    try { db.run(`ALTER TABLE sources ADD COLUMN ${c} TEXT`) } catch { /* 已存在 */ }
+  const cols: Array<[string, string]> = [['sources', 'last_cfi'], ['sources', 'format'], ['annotations', 'topic_id'], ['favorites', 'topic_id'], ['topics', 'parent_id'], ['topics', 'path'], ['topics', 'level']]
+  for (const [t, c] of cols) {
+    try { db.run(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT`) } catch { /* 已存在 */ }
   }
 }
 
@@ -222,99 +222,74 @@ export async function latestConceptGraph(sourceId: string): Promise<ConceptGraph
   try { return JSON.parse(r[0].values[0][0]) } catch { return null }
 }
 
-/* ---------- 议题 ---------- */
-export interface Topic { id: string; name: string; note: string; created_at: string }
-export interface TopicItem { id: string; kind: string; ref_id: string; added_at: string }
-export interface TopicContextBlock { kind: string; source: string; text: string }
+/* ---------- 议题（AI 自动归类，层级 1–3 级） ---------- */
+export interface Topic { id: string; name: string; note: string; created_at: string; parent_id: string | null; path: string; level: number }
+export interface ClassifiedItem { kind: 'annotation' | 'favorite'; id: string; label: string; text: string; note: string; source_id: string | null; source_title: string; cfi: string; topic_id: string | null; topic_path: string; created_at: string }
 
 export async function listTopics(): Promise<Topic[]> {
   const d = await getDb()
-  const r = d.exec('SELECT id,name,note,created_at FROM topics ORDER BY created_at')
-  return r[0] ? r[0].values.map((v: any[]) => ({ id: v[0], name: v[1], note: v[2] ?? '', created_at: v[3] })) : []
+  const r = d.exec('SELECT id,name,note,created_at,parent_id,path,level FROM topics ORDER BY path')
+  return r[0] ? r[0].values.map((v: any[]) => ({ id: v[0], name: v[1], note: v[2] ?? '', created_at: v[3], parent_id: v[4] ?? null, path: v[5] ?? v[1], level: v[6] ?? 1 })) : []
 }
-export async function addTopic(name: string, note = ''): Promise<Topic> {
+/** 确保一条议题路径存在（逐级创建），返回末级 id */
+export async function ensureTopicPath(names: string[]): Promise<string> {
   const d = await getDb()
-  const t: Topic = { id: uid(), name, note, created_at: now() }
-  d.run('INSERT INTO topics (id,name,note,created_at) VALUES (?,?,?,?)', [t.id, t.name, t.note, t.created_at])
-  scheduleSave(); return t
+  let parentId: string | null = null, path = ''
+  for (const raw of names.map(n => n.trim()).filter(Boolean).slice(0, 3)) {
+    path = path ? `${path} / ${raw}` : raw
+    let r = d.exec('SELECT id FROM topics WHERE path=?', [path])
+    let id = r[0]?.values[0]?.[0] as string | undefined
+    if (!id) { id = uid(); d.run('INSERT INTO topics (id,name,note,created_at,parent_id,path,level) VALUES (?,?,?,?,?,?,?)', [id, raw, '', now(), parentId, path, path.split(' / ').length]) }
+    parentId = id
+  }
+  scheduleSave()
+  return parentId ?? ''
 }
-export async function updateTopic(id: string, name: string, note: string) {
-  const d = await getDb(); d.run('UPDATE topics SET name=?, note=? WHERE id=?', [name, note, id]); scheduleSave()
+export async function renameTopic(id: string, name: string) {
+  const d = await getDb()
+  const t = (await listTopics()).find(x => x.id === id); if (!t) return
+  const oldPath = t.path, newPath = oldPath.split(' / ').slice(0, -1).concat(name.trim()).join(' / ')
+  const all = await listTopics()
+  for (const x of all.filter(x => x.path === oldPath || x.path.startsWith(oldPath + ' / '))) {
+    const p = newPath + x.path.slice(oldPath.length)
+    d.run('UPDATE topics SET name=?, path=? WHERE id=?', [x.id === id ? name.trim() : x.name, p, x.id])
+  }
+  scheduleSave()
 }
 export async function deleteTopic(id: string) {
-  const d = await getDb(); d.run('DELETE FROM topic_items WHERE topic_id=?', [id]); d.run('DELETE FROM topics WHERE id=?', [id]); scheduleSave()
-}
-export async function addToTopic(topicId: string, kind: string, refId: string) {
   const d = await getDb()
-  const r = d.exec('SELECT id FROM topic_items WHERE topic_id=? AND kind=? AND ref_id=?', [topicId, kind, refId])
-  if (r[0]?.values.length) return false
-  d.run('INSERT INTO topic_items (id,topic_id,kind,ref_id,added_at) VALUES (?,?,?,?,?)', [uid(), topicId, kind, refId, now()])
-  scheduleSave(); return true
+  const t = (await listTopics()).find(x => x.id === id); if (!t) return
+  const all = await listTopics()
+  const ids = all.filter(x => x.id === id || x.path.startsWith(t.path + ' / ')).map(x => x.id)
+  for (const i of ids) { d.run('UPDATE annotations SET topic_id=NULL WHERE topic_id=?', [i]); d.run('UPDATE favorites SET topic_id=NULL WHERE topic_id=?', [i]); d.run('DELETE FROM topics WHERE id=?', [i]) }
+  scheduleSave()
 }
-export async function removeTopicItem(id: string) {
-  const d = await getDb(); d.run('DELETE FROM topic_items WHERE id=?', [id]); scheduleSave()
+export async function setTopicFor(kind: 'annotation' | 'favorite', id: string, topicId: string | null) {
+  const d = await getDb(); d.run(`UPDATE ${kind === 'annotation' ? 'annotations' : 'favorites'} SET topic_id=? WHERE id=?`, [topicId, id]); scheduleSave()
 }
-export async function listTopicItems(topicId: string): Promise<TopicItem[]> {
+/** 尚未归类的条目（划线 / 下划线 / 批注 / 收藏），供 AI 批量归类 */
+export async function pendingClassification(limit = 15): Promise<Array<{ kind: 'annotation' | 'favorite'; id: string; text: string; source: string }>> {
   const d = await getDb()
-  const r = d.exec('SELECT id,kind,ref_id,added_at FROM topic_items WHERE topic_id=? ORDER BY added_at', [topicId])
-  return r[0] ? r[0].values.map((v: any[]) => ({ id: v[0], kind: v[1], ref_id: v[2], added_at: v[3] })) : []
+  const title = (sid: string | null) => { if (!sid) return ''; const r = d.exec('SELECT title FROM sources WHERE id=?', [sid]); return r[0]?.values[0]?.[0] ?? '' }
+  const out: Array<{ kind: 'annotation' | 'favorite'; id: string; text: string; source: string }> = []
+  for (const v of d.exec("SELECT a.id, a.text_excerpt, a.note, a.source_id FROM annotations a LEFT JOIN topics t ON t.id=a.topic_id WHERE a.topic_id IS NULL ORDER BY a.created_at DESC LIMIT ?", [limit])[0]?.values ?? [])
+    out.push({ kind: 'annotation', id: v[0], text: (v[2] ? `【笔记】${v[2]}\n` : '') + (v[1] ?? ''), source: title(v[3]) })
+  for (const v of d.exec("SELECT f.id, f.text_excerpt, f.source_id FROM favorites f WHERE f.topic_id IS NULL ORDER BY f.created_at DESC LIMIT ?", [limit])[0]?.values ?? [])
+    out.push({ kind: 'favorite', id: v[0], text: v[1] ?? '', source: title(v[2]) })
+  return out.slice(0, limit)
 }
-/** 把议题里的条目拼成带来源的上下文块（跨材料提问用） */
-export async function topicContext(topicId: string): Promise<TopicContextBlock[]> {
+/** 所有已归类条目（用于"按议题整体"浏览与议题页） */
+export async function classifiedItems(): Promise<ClassifiedItem[]> {
   const d = await getDb()
-  const items = await listTopicItems(topicId)
-  const out: TopicContextBlock[] = []
-  const title = async (sourceId: string | null) => {
-    if (!sourceId) return '未知来源'
-    const r = d.exec('SELECT title FROM sources WHERE id=?', [sourceId]); return r[0]?.values[0]?.[0] ?? '未知来源'
-  }
-  for (const it of items) {
-    if (it.kind === 'favorite') {
-      const r = d.exec('SELECT f.text_excerpt, f.source_id, f.note FROM favorites f WHERE f.id=?', [it.ref_id])
-      if (r[0]?.values[0]) out.push({ kind: '摘句', source: await title(r[0].values[0][1]), text: r[0].values[0][0] + (r[0].values[0][2] ? `（备注：${r[0].values[0][2]}）` : '') })
-    } else if (it.kind === 'annotation') {
-      const r = d.exec('SELECT a.text_excerpt, a.source_id, a.note FROM annotations a WHERE a.id=?', [it.ref_id])
-      if (r[0]?.values[0]) out.push({ kind: r[0].values[0][2] ? '笔记' : '划线', source: await title(r[0].values[0][1]), text: r[0].values[0][0] + (r[0].values[0][2] ? `（我的笔记：${r[0].values[0][2]}）` : '') })
-    } else if (it.kind === 'qa') {
-      const r = d.exec('SELECT q.question, q.answer FROM qa q WHERE q.id=?', [it.ref_id])
-      if (r[0]?.values[0]) out.push({ kind: '问答', source: '我的提问', text: `问：${r[0].values[0][0]}\n答：${r[0].values[0][1]}` })
-    } else if (it.kind === 'concept') {
-      const r = d.exec('SELECT name, center_name, relation, origin FROM concepts WHERE id=?', [it.ref_id])
-      if (r[0]?.values[0]) { const [n, c, rel, o] = r[0].values[0]; out.push({ kind: '概念', source: o || '概念库', text: c ? `「${n}」与「${c}」的关系：${rel}` : `中心概念「${n}」` }) }
-    }
-  }
+  const topics = await listTopics()
+  const pathOf = (id: string | null) => topics.find(t => t.id === id)?.path ?? ''
+  const title = (sid: string | null) => { if (!sid) return ''; const r = d.exec('SELECT title FROM sources WHERE id=?', [sid]); return r[0]?.values[0]?.[0] ?? '' }
+  const out: ClassifiedItem[] = []
+  for (const v of d.exec('SELECT id,text_excerpt,note,source_id,cfi,style,topic_id,created_at FROM annotations')[0]?.values ?? [])
+    out.push({ kind: 'annotation', id: v[0], label: v[5] === 'underline' ? '下划线' : (v[2] ? '笔记' : '高亮'), text: v[1] ?? '', note: v[2] ?? '', source_id: v[3], source_title: title(v[3]), cfi: v[4] ?? '', topic_id: v[6], topic_path: pathOf(v[6]), created_at: v[7] })
+  for (const v of d.exec('SELECT id,text_excerpt,note,source_id,cfi,topic_id,created_at FROM favorites')[0]?.values ?? [])
+    out.push({ kind: 'favorite', id: v[0], label: '收藏', text: v[1] ?? '', note: v[2] ?? '', source_id: v[3], source_title: title(v[3]), cfi: v[4], topic_id: v[5], topic_path: pathOf(v[5]), created_at: v[6] })
   return out
-}
-
-export interface TopicItemInfo { id: string; kind: string; ref_id: string; source: string; text: string }
-/** 议题条目的可读描述（带条目 id，便于移除） */
-export async function describeTopicItems(topicId: string): Promise<TopicItemInfo[]> {
-  const d = await getDb()
-  const items = await listTopicItems(topicId)
-  const out: TopicItemInfo[] = []
-  const title = (sourceId: string | null) => {
-    if (!sourceId) return '未知来源'
-    const r = d.exec('SELECT title FROM sources WHERE id=?', [sourceId]); return r[0]?.values[0]?.[0] ?? '未知来源'
-  }
-  for (const it of items) {
-    const v = (sql: string) => d.exec(sql, [it.ref_id])[0]?.values[0]
-    if (it.kind === 'favorite') { const r = v('SELECT text_excerpt, source_id, note FROM favorites WHERE id=?'); if (r) out.push({ id: it.id, kind: '摘句', ref_id: it.ref_id, source: title(r[1]), text: r[0] + (r[2] ? `（备注：${r[2]}）` : '') }) }
-    else if (it.kind === 'annotation') { const r = v('SELECT text_excerpt, source_id, note FROM annotations WHERE id=?'); if (r) out.push({ id: it.id, kind: r[2] ? '笔记' : '划线', ref_id: it.ref_id, source: title(r[1]), text: r[0] + (r[2] ? `（我的笔记：${r[2]}）` : '') }) }
-    else if (it.kind === 'qa') { const r = v('SELECT question, answer FROM qa WHERE id=?'); if (r) out.push({ id: it.id, kind: '问答', ref_id: it.ref_id, source: '我的提问', text: `问：${r[0]}\n答：${r[1]}` }) }
-    else if (it.kind === 'concept') { const r = v('SELECT name, center_name, relation, origin FROM concepts WHERE id=?'); if (r) out.push({ id: it.id, kind: '概念', ref_id: it.ref_id, source: r[3] || '概念库', text: r[1] ? `「${r[0]}」与「${r[1]}」的关系：${r[2]}` : `中心概念「${r[0]}」` }) }
-    else if (it.kind === 'source') { const r = v('SELECT title FROM sources WHERE id=?'); if (r) out.push({ id: it.id, kind: '材料', ref_id: it.ref_id, source: r[0], text: '' }) }
-  }
-  return out
-}
-/** 把图谱（中心 + 概念）link 到议题 */
-export async function linkConceptSetToTopic(g: ConceptGraph, topicId: string): Promise<number> {
-  const d = await getDb(); let n = 0
-  const names: Array<[string, string]> = [[g.center, ''], ...g.concepts.map(c => [c.name, g.center] as [string, string])]
-  for (const [name, center] of names) {
-    const r = d.exec('SELECT id FROM concepts WHERE name=? AND center_name=?', [name, center])
-    const id = r[0]?.values[0]?.[0]; if (id && await addToTopic(topicId, 'concept', id)) n++
-  }
-  return n
 }
 
 /* ---------- 持久化：每次写入后稍后把数据库写到数据文件夹 ---------- */
