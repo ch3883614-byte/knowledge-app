@@ -368,6 +368,35 @@ async def main():
             results['panel_stays_hidden_for_highlight'] = not (await pg.is_visible('.panel'))
             await ensure_drawer(pg, 'settings')
             results['settings_visible'] = await pg.is_visible('#settingsTab')
+            # 导出：下载 Markdown + JSON
+            try:
+                async with pg.expect_download(timeout=8000) as dl:
+                    await pg.click('#exportBtn')
+                results['export_download'] = (await dl.value).suggested_filename
+            except Exception as e:
+                results['export_download'] = 'no-download: ' + str(e)[:80]
+            for _ in range(50):
+                if '已下载' in ((await pg.text_content('#exportMsg')) or ''): break
+                await pg.wait_for_timeout(100)
+            results['export_msg'] = await pg.text_content('#exportMsg')
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+            # 顶部计数入口：问答 → 记录页；返回阅读
+            results['stats_labels'] = await pg.eval_on_selector_all('header .stat', 'e=>e.map(b=>b.textContent)')
+            await pg.click('[data-stat="qa"]'); await pg.wait_for_timeout(400)
+            results['records_qa_visible'] = await pg.is_visible('#recordsPage')
+            results['records_qa_rows'] = await pg.eval_on_selector_all('#recordsPage [data-rec="qa"]', 'e=>e.length')
+            await pg.click('[data-stat="ai_ops"]'); await pg.wait_for_timeout(300)
+            results['records_ops_rows'] = await pg.eval_on_selector_all('#opsTable tbody tr', 'e=>e.length')
+            await pg.click('#recordsBack'); await pg.wait_for_timeout(300)
+            results['records_back_reader'] = await pg.is_visible('foliate-view')
+            # 全库搜索：按钮打开 → 输入 → 有结果 → 选问答条目 → 关闭并定位
+            await pg.click('#searchBtn'); await pg.wait_for_timeout(300)
+            await pg.fill('#searchInput', '核心'); await pg.wait_for_timeout(600)
+            results['search_hits'] = await pg.eval_on_selector_all('#searchResults .searchHit', 'e=>e.length')
+            await pg.screenshot(path='tests/shot_search.png')
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+            results['search_closed'] = not (await pg.is_visible('#searchInput'))
+            await ensure_drawer(pg, 'settings')
             await pg.select_option('#aiProvider', 'zhipu'); await pg.wait_for_timeout(200)
             results['provider_switch'] = [await pg.eval_on_selector('#aiBaseUrl', 'e=>e.value'), await pg.eval_on_selector('#aiModel', 'e=>e.value')]
             await pg.select_option('#aiProvider', 'deepseek')

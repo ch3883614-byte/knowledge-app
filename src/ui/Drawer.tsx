@@ -36,6 +36,7 @@ interface Props {
   classStatus: string
   settings: Settings
   onChange: (patch: Partial<Settings>) => void
+  onExport: () => Promise<string>
   onLocateClassified: (it: ClassifiedItem) => void
   onMoveClassified: (it: ClassifiedItem, topicId: string) => void
   onRenameTopic: (id: string, name: string) => void
@@ -46,6 +47,7 @@ export default function Drawer(p: Props) {
   const [tab, setTab] = useState<'favorites' | 'settings'>(p.initialTab ?? 'favorites')
   const [favView, setFavView] = useState<'topic' | 'list'>('topic')
   const [testMsg, setTestMsg] = useState('')
+  const [exportMsg, setExportMsg] = useState('')
   useEffect(() => { if (p.open) setTab(p.initialTab ?? 'favorites') }, [p.open, p.initialTab])
   useEffect(() => { if (!testMsg) return; const t = setTimeout(() => setTestMsg(''), 4000); return () => clearTimeout(t) }, [testMsg])
   if (!p.open) return null
@@ -123,6 +125,15 @@ export default function Drawer(p: Props) {
               </div>
               <div className="setRow"><label></label><button className="tiny" id="aiTest" onClick={test}>测试连接</button>{testMsg && <span className="testMsg">{testMsg}</span>}</div>
               <div className="muted">豆包、智谱等均兼容 OpenAI 接口，填好地址与密钥即可切换；密钥只存于本机。</div>
+
+              <h5>数据</h5>
+              <div className="setRow"><label>导出</label>
+                <div>
+                  <button className="tiny" id="exportBtn" onClick={async () => { setExportMsg('正在生成…'); try { setExportMsg('✓ ' + await p.onExport()) } catch (e: any) { setExportMsg('✗ ' + (e.message || e)) } }}>导出全部为 Markdown + JSON</button>
+                  {exportMsg && <div className="testMsg" id="exportMsg">{exportMsg}</div>}
+                </div>
+              </div>
+              <div className="muted">按议题树整理你的划线、批注、笔记，附问答记录、概念库与书目；Obsidian / Logseq 可直接打开。</div>
 
               <h5>关于</h5>
               <div className="muted">个人知识系统 · 预览版。所有数据（书籍信息、划线、笔记、收藏、概念、议题）保存在本机数据文件夹，可导出。</div>

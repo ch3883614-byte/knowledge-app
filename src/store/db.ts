@@ -292,6 +292,80 @@ export async function classifiedItems(): Promise<ClassifiedItem[]> {
   return out
 }
 
+/* ---------- 全库搜索 ---------- */
+export type SearchKind = 'source' | 'annotation' | 'qa' | 'extraction' | 'concept' | 'topic'
+export interface SearchHit { kind: SearchKind; id: string; title: string; snippet: string; source_id: string | null; source_title: string; cfi: string | null; topic_id: string | null; created_at: string }
+export async function searchAll(qRaw: string): Promise<SearchHit[]> {
+  const q = qRaw.trim(); if (!q) return []
+  const d = await getDb(); const like = `%${q}%`
+  const srcTitle = (id: string | null) => { if (!id) return ''; const r = d.exec('SELECT title FROM sources WHERE id=?', [id]); return r[0]?.values[0]?.[0] ?? '' }
+  const anchorInfo = (anchorId: string | null) => { if (!anchorId) return { source_id: null as string | null, cfi: null as string | null, excerpt: '' }; const r = d.exec('SELECT a.source_id, a.value, a.text_excerpt FROM anchors a WHERE a.id=?', [anchorId]); const v = r[0]?.values[0]; return { source_id: v?.[0] ?? null, cfi: v?.[1] ?? null, excerpt: v?.[2] ?? '' } }
+  const out: SearchHit[] = []
+  for (const v of d.exec('SELECT id, title FROM sources WHERE title LIKE ?', [like])[0]?.values ?? []) out.push({ kind: 'source', id: v[0], title: v[1], snippet: '书籍 / 文档', source_id: v[0], source_title: v[1], cfi: null, topic_id: null, created_at: '' })
+  for (const v of d.exec('SELECT id, source_id, cfi, text_excerpt, note, topic_id, created_at FROM annotations WHERE text_excerpt LIKE ? OR note LIKE ? ORDER BY created_at DESC', [like, like])[0]?.values ?? [])
+    out.push({ kind: 'annotation', id: v[0], title: (v[3] ?? '').slice(0, 60), snippet: v[4] ? '笔记：' + v[4] : '', source_id: v[1], source_title: srcTitle(v[1]), cfi: v[2], topic_id: v[5] ?? null, created_at: v[6] })
+  for (const v of d.exec('SELECT id, anchor_id, question, answer, created_at FROM qa WHERE question LIKE ? OR answer LIKE ? ORDER BY created_at DESC', [like, like])[0]?.values ?? []) {
+    const a = anchorInfo(v[1]); out.push({ kind: 'qa', id: v[0], title: v[2], snippet: (v[3] ?? '').slice(0, 100), source_id: a.source_id, source_title: srcTitle(a.source_id), cfi: a.cfi, topic_id: null, created_at: v[4] })
+  }
+  for (const v of d.exec("SELECT id, kind, json, anchor_id, created_at FROM extractions WHERE json LIKE ? ORDER BY created_at DESC", [like])[0]?.values ?? []) {
+    const a = anchorInfo(v[3]); let text = ''; try { text = String(JSON.parse(v[2]).text ?? '').slice(0, 100) } catch { text = '' }
+    out.push({ kind: 'extraction', id: v[0], title: v[1] === 'summary' ? '摘要' : v[1] === 'translate' ? '翻译' : '概念抽取', snippet: text, source_id: a.source_id, source_title: srcTitle(a.source_id), cfi: a.cfi, topic_id: null, created_at: v[4] })
+  }
+  for (const v of d.exec('SELECT id, name, center_name, year, origin, created_at FROM concepts WHERE name LIKE ? OR center_name LIKE ? OR origin LIKE ?', [like, like, like])[0]?.values ?? [])
+    out.push({ kind: 'concept', id: v[0], title: v[1], snippet: `相关于「${v[2]}」${v[3] ? ' · ' + v[3] : ''}${v[4] ? ' · ' + v[4] : ''}`, source_id: null, source_title: '', cfi: null, topic_id: null, created_at: v[5] })
+  for (const v of d.exec('SELECT id, name, created_at FROM topics WHERE name LIKE ?', [like])[0]?.values ?? [])
+    out.push({ kind: 'topic', id: v[0], title: v[1], snippet: '议题', source_id: null, source_title: '', cfi: null, topic_id: v[0], created_at: v[2] })
+  return out.slice(0, 80)
+}
+
+/* ---------- 记录页用：问答 / 调用日志 / 抽取历史 / 概念 ---------- */
+export interface QADetail { id: string; question: string; answer: string; mode: string; model: string; created_at: string; source_id: string | null; source_title: string; cfi: string | null; excerpt: string }
+export async function listQADetail(): Promise<QADetail[]> {
+  const d = await getDb()
+  const r = d.exec(`SELECT q.id, q.question, q.answer, q.mode, q.model, q.created_at, a.source_id, s.title, a.value, a.text_excerpt
+    FROM qa q LEFT JOIN anchors a ON a.id = q.anchor_id LEFT JOIN sources s ON s.id = a.source_id ORDER BY q.created_at DESC`)
+  return (r[0]?.values ?? []).map((v: any[]) => ({ id: v[0], question: v[1], answer: v[2], mode: v[3], model: v[4], created_at: v[5], source_id: v[6] ?? null, source_title: v[7] ?? '', cfi: v[8] ?? null, excerpt: v[9] ?? '' }))
+}
+export interface OpRecord { id: string; kind: string; model: string; mode: string; ms: number; created_at: string }
+export async function listOps(): Promise<OpRecord[]> {
+  const d = await getDb(); const r = d.exec('SELECT id, kind, model, mode, ms, created_at FROM ai_ops ORDER BY created_at DESC LIMIT 300')
+  return (r[0]?.values ?? []).map((v: any[]) => ({ id: v[0], kind: v[1], model: v[2] ?? '', mode: v[3] ?? '', ms: v[4] ?? 0, created_at: v[5] }))
+}
+export interface ExtractionRecordFull { id: string; kind: string; text: string; created_at: string; source_id: string | null; source_title: string; cfi: string | null }
+export async function listExtractionsFull(): Promise<ExtractionRecordFull[]> {
+  const d = await getDb(); const r = d.exec('SELECT e.id, e.kind, e.json, e.created_at, a.source_id, s.title, a.value FROM extractions e LEFT JOIN anchors a ON a.id = e.anchor_id LEFT JOIN sources s ON s.id = a.source_id ORDER BY e.created_at DESC')
+  return (r[0]?.values ?? []).map((v: any[]) => { let text = ''; try { const j = JSON.parse(v[2]); text = j.text ?? (j.center ? `中心：${j.center}；概念：${(j.concepts ?? []).map((c: any) => c.name).join('、')}` : '') } catch { text = v[2] } return { id: v[0], kind: v[1], text, created_at: v[3], source_id: v[4] ?? null, source_title: v[5] ?? '', cfi: v[6] ?? null } })
+}
+export interface ConceptRecordFull { id: string; name: string; center_name: string; year: string; relation: string; origin: string; created_at: string; source_title: string }
+export async function listConceptsFull(): Promise<ConceptRecordFull[]> {
+  const d = await getDb(); const r = d.exec('SELECT c.id, c.name, c.center_name, c.year, c.relation, c.origin, c.created_at, s.title FROM concepts c LEFT JOIN sources s ON s.id = c.source_id ORDER BY c.center_name, c.name')
+  return (r[0]?.values ?? []).map((v: any[]) => ({ id: v[0], name: v[1], center_name: v[2], year: v[3] ?? '', relation: v[4] ?? '', origin: v[5] ?? '', created_at: v[6], source_title: v[7] ?? '' }))
+}
+
+/* ---------- 导出为 Markdown + JSON ---------- */
+export async function buildExport(): Promise<{ md: string; json: string }> {
+  const d = await getDb()
+  const topics = await listTopics(), items = await classifiedItems(), qa = await listQADetail(), concepts = await listConceptsFull(), sources = await listSources()
+  const byPath = new Map<string, typeof items>()
+  for (const it of items) { const k = it.topic_path || '未归类'; if (!byPath.has(k)) byPath.set(k, []); byPath.get(k)!.push(it) }
+  const L: string[] = [`# 个人知识系统导出`, '', `导出时间：${new Date().toLocaleString('zh-CN')}`, '', `## 议题`, '']
+  const emit = (path: string) => {
+    const depth = path.split(' / ').length; const name = path.split(' / ').pop()!
+    L.push(`${'#'.repeat(Math.min(6, depth + 1))} ${name}`, '')
+    for (const it of byPath.get(path) ?? []) L.push(`> ${it.text.replace(/\n/g, ' ')}`, '', `- 类型：${it.label}　来源：《${it.source_title}》${it.created_at ? '　' + it.created_at.slice(0, 10) : ''}${it.note ? `\n- 笔记：${it.note}` : ''}`, '')
+    byPath.delete(path)
+  }
+  ;[...topics].sort((a, b) => a.path.localeCompare(b.path)).forEach(t => emit(t.path))
+  for (const p of [...byPath.keys()]) emit(p)
+  L.push(`## 问答记录`, '')
+  for (const q of qa) L.push(`### ${q.question}`, '', q.excerpt ? `> ${q.excerpt.replace(/\n/g, ' ')}` : '', `来源：《${q.source_title}》 · ${q.created_at.slice(0, 16).replace('T', ' ')}`, '', q.answer, '', '---', '')
+  L.push(`## 概念库`, '', '| 概念 | 相关于 | 年份 | 关系 | 出处 | 来源书 |', '|---|---|---|---|---|---|')
+  for (const c of concepts) L.push(`| ${c.name} | ${c.center_name} | ${c.year} | ${c.relation} | ${c.origin} | ${c.source_title} |`)
+  L.push('', `## 书目`, '', ...sources.map(s => `- ${s.title}（${s.format}）`), '')
+  const json = JSON.stringify({ exported_at: new Date().toISOString(), sources, topics, items, qa, concepts }, null, 2)
+  return { md: L.join('\n'), json }
+}
+
 /* ---------- 全局概念图谱：汇总历次抽取与概念库 ---------- */
 export interface GlobalNode { id: string; name: string; year: string; origin: string; degree: number; centers: number; sources: string[] }
 export interface GlobalEdge { a: string; b: string; relation: string; strength: number; origin: string; source: string }

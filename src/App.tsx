@@ -12,6 +12,9 @@ import { classifyPending } from './ai/classify'
 import { detectMode, aiConfig } from './ai/client'
 import TopicPage from './ui/TopicPage'
 import GlobalGraph from './graph/GlobalGraph'
+import SearchOverlay from './ui/SearchOverlay'
+import RecordsPage, { type RecordsKind } from './ui/RecordsPage'
+import { buildExport, type SearchHit } from './store/db'
 import Drawer, { loadSettings, THEMES, type Settings } from './ui/Drawer'
 import { pickBookFile, openBookByPath } from './store/files'
 import { toOpenableFile } from './convert/converters'
@@ -59,6 +62,8 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [globalOpen, setGlobalOpen] = useState(false)
   const [lastGraph, setLastGraph] = useState<ConceptGraph | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [viewRecords, setViewRecords] = useState<RecordsKind | null>(null) // 非空时主区域显示记录页
   const [drawerTab, setDrawerTab] = useState<'favorites' | 'settings'>('favorites')
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [settingsVersion, setSettingsVersion] = useState(0)
@@ -85,7 +90,35 @@ export default function App() {
     document.documentElement.style.setProperty('--reader-bg', th.bg); document.documentElement.style.setProperty('--reader-fg', th.fg ?? '#1A2029')
     setSettingsVersion(v => v + 1)
   }, [settings])
-  useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawerOpen(false) }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [])
+  useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawerOpen(false); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearchOpen(v => !v) } }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [])
+  // 定位到某本书的某个位置（搜索 / 记录页共用）
+  const locateSourceCfi = async (sourceId: string | null, cfi: string | null) => {
+    if (!sourceId) { setNotice('这条记录没有关联的原文位置'); return }
+    const ok = await openSourceById(sourceId)
+    if (!ok) { setNotice('找不到这本书的文件，请重新导入'); return }
+    if (cfi) { if (apiRef.current && openedRef.current?.source.id === sourceId) { pendingGoTo.current = cfi; onReady(apiRef.current) } else pendingGoTo.current = cfi }
+    setViewTopicId(null); setViewRecords(null)
+  }
+  const onSearchPick = (h: SearchHit) => {
+    setSearchOpen(false)
+    if (h.kind === 'topic') { setDrawerTab('favorites'); setDrawerOpen(true); setViewTopicId(h.topic_id); return }
+    if (h.kind === 'concept') { setLastGraph({ center: h.title, concepts: [] } as ConceptGraph); setGlobalOpen(true); return }
+    if (h.kind === 'source') { locateSourceCfi(h.source_id, null); return }
+    locateSourceCfi(h.source_id, h.cfi)
+  }
+  const doExport = async (): Promise<string> => {
+    const { md, json } = await buildExport()
+    const stamp = new Date().toISOString().slice(0, 10)
+    if ((window as any).__TAURI_INTERNALS__) {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const enc = new TextEncoder()
+      const a = await invoke<string>('write_app_file', { name: `知识库导出-${stamp}.md`, data: Array.from(enc.encode(md)) })
+      const b = await invoke<string>('write_app_file', { name: `知识库导出-${stamp}.json`, data: Array.from(enc.encode(json)) })
+      return `已导出到数据文件夹：${a} · ${b}`
+    }
+    for (const [name, text] of [[`知识库导出-${stamp}.md`, md], [`知识库导出-${stamp}.json`, json]] as const) { const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000) }
+    return '已下载 2 个文件（Markdown + JSON）'
+  }
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 2600); return () => clearTimeout(t) }, [notice])
   const reloadTopics = async () => { setTopics(await listTopics()); setClassified(await classifiedItems()) }
   // AI 自动归类：标注 / 收藏变化后稍等片刻，把未归类条目分批交给模型
@@ -280,20 +313,30 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.10.1 预览版</span>
+        <span className="tag">v0.11 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         <button className="tog" id="globalGraphBtn" title="从一个概念出发，逐层展开（全屏）" onClick={() => setGlobalOpen(true)}>概念探索</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
         <nav className="stats">
-          {Object.entries(dbCounts).filter(([k]) => !['topic_items', 'favorites'].includes(k)).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库', topics: '议题' } as Record<string, string>)[k] ?? k} {v}</span>)}
+          {([
+            ['sources', '来源', () => setSideOpen(true)], ['qa', '问答', () => { setViewTopicId(null); setViewRecords('qa') }], ['extractions', '抽取', () => { setViewTopicId(null); setViewRecords('extractions') }],
+            ['ai_ops', 'AI 调用', () => { setViewTopicId(null); setViewRecords('ops') }], ['annotations', '标注', () => { setDrawerTab('favorites'); setDrawerOpen(true) }],
+            ['concepts', '概念库', () => { setViewTopicId(null); setViewRecords('concepts') }], ['topics', '议题', () => { setDrawerTab('favorites'); setDrawerOpen(true) }],
+          ] as Array<[string, string, () => void]>).filter(([k]) => k in dbCounts).map(([k, label, go]) => (
+            <button key={k} className="stat" data-stat={k} title={'打开' + label} onClick={go}>{label} {dbCounts[k]}</button>
+          ))}
+          <button className="stat searchBtn" id="searchBtn" title="全库搜索（Ctrl+K）" onClick={() => setSearchOpen(true)}>🔍 搜索</button>
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
         {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSample={onSample} onOpenFile={f => openFile(f, f.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf', f.name, 'zh')} onOpenSource={openSourceById} onPickFile={onPickFile} topics={topics} onOpenTopic={openTopic} />}
         {sideOpen && <Splitter side="left" onResize={x => setSideW(clamp(x, 150, 420))} />}
         <main className="reader" id="reader">
-          {viewTopic ? (
+          {viewRecords ? (
+            <RecordsPage kind={viewRecords} onBack={() => setViewRecords(null)} onLocate={locateSourceCfi}
+              onExploreConcept={name => { setLastGraph({ center: name, concepts: [] } as ConceptGraph); setGlobalOpen(true) }} />
+          ) : viewTopic ? (
             <TopicPage topic={viewTopic} items={classified.filter(i => i.topic_path === viewTopic.path || i.topic_path.startsWith(viewTopic.path + ' / '))}
               onRename={async n => { await renameTopic(viewTopic.id, n); await reloadTopics() }}
               onDelete={async () => { await deleteTopic(viewTopic.id); await reloadTopics(); setViewTopicId(null); refresh() }}
@@ -322,9 +365,10 @@ export default function App() {
 />}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
+      <SearchOverlay open={searchOpen} onClose={() => setSearchOpen(false)} onPick={onSearchPick} />
       {globalOpen && <GlobalGraph seed={lastGraph} onClose={() => setGlobalOpen(false)} onChanged={() => refresh()} />}
       <Drawer open={drawerOpen} initialTab={drawerTab} onClose={() => setDrawerOpen(false)} topics={topics} classified={classified} classStatus={classStatus}
-        settings={settings} onChange={patch => setSettings(st => ({ ...st, ...patch }))}
+        settings={settings} onChange={patch => setSettings(st => ({ ...st, ...patch }))} onExport={doExport}
         onLocateClassified={locateClassified} onMoveClassified={async (it, tid) => { await setTopicFor(it.kind, it.id, tid); await reloadTopics() }}
         onRenameTopic={async (id, n) => { await renameTopic(id, n); await reloadTopics() }} onDeleteTopic={async id => { await deleteTopic(id); await reloadTopics(); refresh() }} />
     </div>
