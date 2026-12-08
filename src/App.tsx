@@ -58,6 +58,7 @@ export default function App() {
   const [flow, setFlow] = useState<'scrolled' | 'paginated'>(loadSettings().defaultFlow)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [globalOpen, setGlobalOpen] = useState(false)
+  const [lastGraph, setLastGraph] = useState<ConceptGraph | null>(null)
   const [drawerTab, setDrawerTab] = useState<'favorites' | 'settings'>('favorites')
   const [settings, setSettings] = useState<Settings>(() => loadSettings())
   const [settingsVersion, setSettingsVersion] = useState(0)
@@ -279,10 +280,10 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.10 预览版</span>
+        <span className="tag">v0.10.1 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
-        <button className="tog" id="globalGraphBtn" title="全屏查看所有概念及其关系" onClick={() => setGlobalOpen(true)}>概念全图</button>
+        <button className="tog" id="globalGraphBtn" title="从一个概念出发，逐层展开（全屏）" onClick={() => setGlobalOpen(true)}>概念探索</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
         <nav className="stats">
           {Object.entries(dbCounts).filter(([k]) => !['topic_items', 'favorites'].includes(k)).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库', topics: '议题' } as Record<string, string>)[k] ?? k} {v}</span>)}
@@ -317,11 +318,11 @@ export default function App() {
         {panelOpen && <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft}
           onSaveNote={onSaveNote} onUpdateNote={async (id, text) => { await updateAnnotationNote(id, text); setAnnotations(a => a.map(x => x.id === id ? { ...x, note: text } : x)) }}
           onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation}
-          initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)} settingsVersion={settingsVersion}
+          initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)} settingsVersion={settingsVersion} onGraphChange={setLastGraph}
 />}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
-      {globalOpen && <GlobalGraph onClose={() => setGlobalOpen(false)} onChanged={() => refresh()} />}
+      {globalOpen && <GlobalGraph seed={lastGraph} onClose={() => setGlobalOpen(false)} onChanged={() => refresh()} />}
       <Drawer open={drawerOpen} initialTab={drawerTab} onClose={() => setDrawerOpen(false)} topics={topics} classified={classified} classStatus={classStatus}
         settings={settings} onChange={patch => setSettings(st => ({ ...st, ...patch }))}
         onLocateClassified={locateClassified} onMoveClassified={async (it, tid) => { await setTopicFor(it.kind, it.id, tid); await reloadTopics() }}

@@ -1,171 +1,213 @@
-// 全局概念图谱：全屏覆盖层，所有概念（跨书）均匀散布；悬停亮连线；点击出详细介绍；可搜索、可继续展开
+// 概念探索（全屏）：以一个概念为起点，点击任意概念"以此为中心继续展开"，新概念围绕它生长；悬停亮线、详情卡、搜索定位
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { streamChat, aiConfig, detectMode } from '../ai/client'
 import { extractAroundPrompt } from '../ai/prompts'
-import { parseConceptGraph } from '../ai/validate'
-import { saveConceptSet, saveExtraction, globalConceptGraph, type GlobalNode, type GlobalEdge } from '../store/db'
+import { parseConceptGraph, type ConceptGraph, type ConceptItem } from '../ai/validate'
+import { saveConceptSet, saveExtraction } from '../store/db'
+import { buildGraph } from './layout'
 import { relationColor, relationGroup, lighten } from './layout'
 
 interface Props {
+  seed: ConceptGraph | null
   onClose: () => void
   onChanged: () => void
 }
 
 const W = 1200, H = 760
-interface LNode extends GlobalNode { x: number; y: number; r: number; color: string }
-const labelW = (n: LNode) => n.name.length * 12.5 + 10
+interface XNode { id: string; name: string; x: number; y: number; r: number; color: string; core: boolean; ai: boolean; year: string; origin: string; degree: number }
+interface XEdge { a: string; b: string; relation: string; strength: number; color: string }
+const labelW = (n: XNode) => n.name.length * 12.5 + 10
 
-/** 均匀随机落位（最佳候选采样）+ 标签分离 */
-function layout(nodes: GlobalNode[], edges: GlobalEdge[]): LNode[] {
-  const maxDeg = Math.max(1, ...nodes.map(n => n.degree))
-  const rel = new Map<string, GlobalEdge>()
-  for (const e of edges) { const k = e.a; const p = rel.get(k); if (!p || e.strength > p.strength) rel.set(k, e); const k2 = e.b; const p2 = rel.get(k2); if (!p2 || e.strength > p2.strength) rel.set(k2, e) }
-  const ns: LNode[] = nodes.map(n => ({ ...n, x: 0, y: 0, r: 6 + 10 * Math.sqrt(n.degree / maxDeg), color: relationColor(rel.get(n.name)?.relation ?? '相关') }))
-  const placed: LNode[] = []
-  const pad = 60
-  const score = (p: { x: number; y: number }) => {
-    let best = Infinity
-    for (const q of placed) { const dx = Math.abs(p.x - q.x), dy = Math.abs(p.y - q.y); const d = Math.max(dx / (W * 0.9), dy / (H * 0.9), Math.hypot(dx, dy)); if (d < best) best = d }
-    const edge = Math.min(p.x, W - p.x, p.y, H - p.y)
-    return Math.min(best, edge * 2)
-  }
-  for (const n of ns) {
-    let best = { x: W / 2, y: H / 2 }, bm = -1
+/** 把新节点围绕锚点落位（尽量朝画布中心一侧，保持在画面内），然后对全部节点做标签分离 */
+function placeAround(fresh: XNode[], anchor: XNode, all: XNode[]): void {
+  const margin = 60
+  const cx = W / 2, cy = H / 2
+  const toward = Math.atan2(cy - anchor.y, cx - anchor.x) // 朝画布中心的方向
+  for (const n of fresh) {
+    let best = { x: anchor.x + 200, y: anchor.y }, bestScore = -Infinity
     for (let i = 0; i < 24; i++) {
-      const p = { x: pad + Math.random() * (W - pad * 2), y: pad + Math.random() * (H - pad * 2) }
-      const s = score(p); if (s > bm) { bm = s; best = p }
+      const ang = (Math.abs(anchor.x - cx) < 200 && Math.abs(anchor.y - cy) < 200) ? Math.random() * Math.PI * 2 : toward + (Math.random() - 0.5) * Math.PI * 1.1
+      const rad = 170 + Math.random() * 110
+      const p = { x: anchor.x + Math.cos(ang) * rad, y: anchor.y + Math.sin(ang) * rad }
+      if (p.x < margin || p.x > W - margin || p.y < margin || p.y > H - margin) continue
+      let dmin = Infinity
+      for (const o of all) if (o !== n) { const dx = o.x - p.x, dy = o.y - p.y; const d = dx * dx * 0.35 + dy * dy; if (d < dmin) dmin = d }
+      if (dmin > bestScore) { bestScore = dmin; best = p }
     }
-    n.x = best.x; n.y = best.y; placed.push(n)
+    n.x = best.x; n.y = best.y
   }
-  for (let pass = 0; pass < 40; pass++) for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) {
-    const a = ns[i], b = ns[j], dx = b.x - a.x, dy = b.y - a.y, adx = Math.abs(dx), ady = Math.abs(dy)
-    const w = (labelW(a) + labelW(b)) / 2 + 6, h = 30
+  const clamp = (n: XNode) => { n.x = Math.max(margin, Math.min(W - margin, n.x)); n.y = Math.max(margin, Math.min(H - margin, n.y)) }
+  for (let pass = 0; pass < 30; pass++) for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const a = all[i], b = all[j]
+    const dx = b.x - a.x, dy = b.y - a.y, adx = Math.abs(dx), ady = Math.abs(dy)
+    const w = (labelW(a) + labelW(b)) / 2 + 6, h = 34
     if (adx < w && ady < h) {
       const push = (Math.min(w - adx, h - ady)) / 2 + 0.5, sx = dx >= 0 ? 1 : -1, sy = dy >= 0 ? 1 : -1
-      if (w - adx < h - ady) { a.x -= sx * push; b.x += sx * push } else { a.y -= sy * push; b.y += sy * push }
+      const am = a.core ? 0.15 : 1, bm = b.core ? 0.15 : 1
+      const fa = fresh.includes(a) ? 1.6 : 1, fb = fresh.includes(b) ? 1.6 : 1
+      if (w - adx < h - ady) { a.x -= sx * push * am * fa; b.x += sx * push * bm * fb } else { a.y -= sy * push * am * fa; b.y += sy * push * bm * fb }
     }
   }
-  for (const n of ns) { n.x = Math.max(40, Math.min(W - 40, n.x)); n.y = Math.max(30, Math.min(H - 30, n.y)) }
-  return ns
+  all.forEach(clamp)
 }
 
-export default function GlobalGraph({ onClose, onChanged }: Props) {
-  const [data, setData] = useState<{ nodes: LNode[]; edges: GlobalEdge[] }>({ nodes: [], edges: [] })
-  const [hover, setHover] = useState<string | null>(null)
+/** 展开前把整张图平移，让锚点尽量靠近画布中心（保证周围有空间），且不把任何节点推出画面 */
+function recenterAround(all: XNode[], anchor: XNode) {
+  const margin = 60
+  const minX = Math.min(...all.map(n => n.x)), maxX = Math.max(...all.map(n => n.x)), minY = Math.min(...all.map(n => n.y)), maxY = Math.max(...all.map(n => n.y))
+  let dx = W / 2 - anchor.x, dy = H / 2 - anchor.y
+  dx = Math.max(margin - minX, Math.min(dx, W - margin - maxX)); dy = Math.max(margin - minY, Math.min(dy, H - margin - maxY))
+  for (const n of all) { n.x += dx; n.y += dy }
+}
+
+/** 以一个 ConceptGraph 为起点：中心居中，其余按 V6 布局散布 */
+function fromSeed(g: ConceptGraph): { nodes: XNode[]; edges: XEdge[] } {
+  const b = buildGraph(g)
+  const nodes: XNode[] = b.nodes.map(n => {
+    const it = n.item as ConceptItem | undefined
+    return { id: n.name, name: n.name, x: n.x * (W / 1000), y: n.y * (H / 640), r: n.r, color: n.color, core: n.core, ai: n.ai, year: it?.year ?? '', origin: it?.origin ?? '', degree: n.degree }
+  })
+  const edges: XEdge[] = b.edges.map(e => ({ a: e.a === 'c' ? g.center : e.a, b: e.b === 'c' ? g.center : e.b, relation: e.type, strength: e.s, color: e.color }))
+  return { nodes, edges }
+}
+
+export default function GlobalGraph({ seed, onClose, onChanged }: Props) {
+  const [nodes, setNodes] = useState<XNode[]>([])
+  const [edges, setEdges] = useState<XEdge[]>([])
   const [sel, setSel] = useState<string | null>(null)
+  const [hover, setHover] = useState<string | null>(null)
   const [view, setView] = useState({ x: 0, y: 0, k: 1 })
-  const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [q, setQ] = useState('')
+  const [start, setStart] = useState('')
   const svgRef = useRef<SVGSVGElement>(null)
-  const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
-
-  const load = async () => {
-    const g = await globalConceptGraph()
-    setData({ nodes: layout(g.nodes, g.edges), edges: g.edges })
-  }
-  useEffect(() => { load() }, [])
-  // 初始视图：按容器大小等比适配并居中，保证文字大小接近真实像素
+  const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number; w: number; h: number } | null>(null)
   const fitRef = useRef<() => void>(() => {})
   const skipFit = useRef(false)
+
+  useEffect(() => { if (!seed) return; const { nodes: n, edges: e } = fromSeed(seed); setNodes(n); setEdges(e); setSel(null) }, [seed])
+  useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(''), 3200); return () => clearTimeout(t) }, [msg])
+  useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [onClose])
   useEffect(() => {
     const fit = () => { if (skipFit.current) { skipFit.current = false; return } const svg = svgRef.current; if (!svg) return; const r = svg.getBoundingClientRect(); if (!r.width) return; const k = Math.min(r.width / W, r.height / H, 1.5); setView({ k, x: (r.width - W * k) / 2, y: (r.height - H * k) / 2 }) }
-    fitRef.current = fit
-    fit(); const t = setTimeout(fit, 50)
+    fitRef.current = fit; fit(); const t = setTimeout(fit, 50)
     window.addEventListener('resize', fit); return () => { window.removeEventListener('resize', fit); clearTimeout(t) }
-  }, [data.nodes.length > 0, !!sel]) // 详情面板开合改变画布宽度时重新适配
-  useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [onClose])
-  useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(''), 2500); return () => clearTimeout(t) }, [msg])
+  }, [nodes.length > 0, !!sel])
 
-  const focus = hover || sel
-  const match = (n: LNode) => !q.trim() || n.name.includes(q.trim()) || n.origin.includes(q.trim())
-  const byName = useMemo(() => new Map(data.nodes.map(n => [n.name, n])), [data])
-  const cur = sel ? byName.get(sel) : null
-  const curEdges = cur ? data.edges.filter(e => e.a === cur.name || e.b === cur.name).sort((a, b) => b.strength - a.strength) : []
-
-  // 让某个节点居中
-  const centerOn = (n: LNode) => {
+  const byName = useMemo(() => new Map(nodes.map(n => [n.name, n])), [nodes])
+  const cur = sel ? byName.get(sel) ?? null : null
+  const relsOf = (name: string) => edges.filter(e => e.a === name || e.b === name).map(e => ({ e, other: e.a === name ? e.b : e.a }))
+  const centerOn = (n: XNode, k = view.k) => {
     const svg = svgRef.current; if (!svg) return
     skipFit.current = true
     const r = svg.getBoundingClientRect()
-    const k = Math.max(view.k, 1.2)
-    setView({ k, x: (W / 2 - n.x) * k, y: (H / 2 - n.y) * k })
-    void r
+    setView({ k, x: r.width / 2 - n.x * k, y: r.height / 2 - n.y * k })
   }
 
-  const expand = async () => {
-    if (!cur) return
+  const extract = async (concept: string, anchor: XNode | null) => {
     setBusy(true)
     try {
       const cfg = aiConfig()
-      const raw = await streamChat(extractAroundPrompt(cur.name), { mode: detectMode(), apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: true, onDelta: () => {} })
-      const g = parseConceptGraph(raw)
-      await saveExtraction(null, 'concepts', JSON.stringify(g))
-      await saveConceptSet(g, null, null)
-      await load(); onChanged()
-      setMsg(`已展开：新增 ${g.concepts.length} 个关联概念`)
+      const full = await streamChat(extractAroundPrompt(concept), { mode: detectMode(), apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: true, onDelta: () => {} })
+      const g = parseConceptGraph(full)
+      await saveExtraction(null, 'concepts', JSON.stringify(g)); await saveConceptSet(g, null, null)
+      setNodes(prev => {
+        const fresh: XNode[] = []
+        for (const c of g.concepts) {
+          if (prev.some(n => n.name === c.name)) continue
+          fresh.push({ id: c.name, name: c.name, x: anchor?.x ?? W / 2, y: anchor?.y ?? H / 2, r: 7, color: relationColor(c.relation), core: false, ai: /AI|延伸/.test(c.origin || ''), year: c.year, origin: c.origin, degree: 1 })
+        }
+        const next = anchor ? prev.map(n => n.name === anchor.name ? { ...n, core: true, r: Math.min(16, n.r + 2) } : n) : prev
+        if (anchor) placeAround(fresh, anchor, next)
+        else { // 起点：中心居中，其余围绕
+          const cx = W / 2, cy = H / 2
+          fresh.forEach((n, i) => { const ang = (i / fresh.length) * Math.PI * 2 + Math.random() * 0.4; const rad = 170 + Math.random() * 120; n.x = cx + Math.cos(ang) * rad; n.y = cy + Math.sin(ang) * rad })
+        }
+        return [...next, ...fresh]
+      })
+      setEdges(prev => { const out = [...prev]; for (const c of g.concepts) { if (!out.some(e => (e.a === concept && e.b === c.name) || (e.b === concept && e.a === c.name))) out.push({ a: concept, b: c.name, relation: c.relation, strength: c.strength, color: relationColor(c.relation) }) } return out })
+      setMsg(`已围绕「${concept}」展开：新增 ${g.concepts.filter(c => !byName.has(c.name)).length} 个概念`)
+      onChanged()
     } catch (e: any) { setMsg('展开失败：' + (e.message || e)) }
     finally { setBusy(false) }
   }
 
+  const startFromInput = async () => {
+    const name = start.trim(); if (!name) return
+    setNodes([{ id: name, name, x: W / 2, y: H / 2, r: 14, color: '#5E8FC7', core: true, ai: false, year: '', origin: '起点', degree: 0 }]); setEdges([]); setSel(name)
+    await extract(name, null)
+  }
+
+  const focus = hover || sel || null
   const onWheel = (e: React.WheelEvent) => {
-    e.preventDefault()
-    const svg = svgRef.current!; const r = svg.getBoundingClientRect()
-    const mx = (e.clientX - r.left) / r.width * W, my = (e.clientY - r.top) / r.height * H
-    const k2 = Math.max(0.35, Math.min(3, view.k * (e.deltaY < 0 ? 1.12 : 0.89)))
+    e.preventDefault(); const svg = svgRef.current!; const r = svg.getBoundingClientRect()
+    const mx = (e.clientX - r.left), my = (e.clientY - r.top)
+    const k2 = Math.max(0.4, Math.min(2.8, view.k * (e.deltaY < 0 ? 1.12 : 0.89)))
     setView({ k: k2, x: mx - (mx - view.x) * k2 / view.k, y: my - (my - view.y) * k2 / view.k })
   }
+
+  if (!seed && nodes.length === 0) return (
+    <div className="ggOverlay" id="globalGraph">
+      <div className="ggBar"><b>概念探索</b><span className="muted">输入一个概念作为起点，之后点任意概念继续展开</span><button className="ggClose" onClick={onClose}>×</button></div>
+      <div className="ggStart">
+        <input id="ggStartInput" value={start} placeholder="例如：规训权力 / 全景敞视 / 绩效主体" onChange={e => setStart(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') startFromInput() }} />
+        <button className="pri" disabled={busy || !start.trim()} onClick={startFromInput}>{busy ? '生成中…' : '开始展开'}</button>
+        {msg && <div className="muted">{msg}</div>}
+      </div>
+    </div>
+  )
 
   return (
     <div className="ggOverlay" id="globalGraph">
       <div className="ggBar">
-        <b>概念全图</b>
-        <span className="muted">{data.nodes.length} 个概念 · {data.edges.length} 条关系 · 来自你历次生成的图谱</span>
-        <input id="ggSearch" className="ggSearch" placeholder="搜索概念…" value={q} onChange={e => setQ(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') { const n = data.nodes.find(n => match(n) && n.name.includes(q.trim())); if (n) { setSel(n.name); centerOn(n) } } }} />
-        <span className="muted">滚轮缩放 · 拖动平移 · 回车定位 · Esc 关闭</span>
-        <button className="ggClose" id="ggClose" onClick={onClose} title="关闭（Esc）">×</button>
-        {msg && <span className="graphMsg ggMsg">{msg}</span>}
+        <b>概念探索</b><span className="muted" id="ggCount">{nodes.length} 个概念 · {edges.length} 条关系 · 点概念看详情，再"继续展开"</span>
+        <input className="ggSearch" id="ggSearch" value={q} placeholder="搜索概念，回车定位" onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { const n = byName.get(q.trim()) || nodes.find(x => x.name.includes(q.trim())); if (n) { setSel(n.name); centerOn(n, Math.max(view.k, 1.1)) } } }} />
+        <button className="ggClose" onClick={onClose}>×</button>
       </div>
       <div className="ggBody">
-        <svg className="ggSvg" ref={svgRef} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" onWheel={onWheel}
-          onMouseDown={e => { const svg = svgRef.current!; const r = svg.getBoundingClientRect(); dragRef.current = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y }; const mv = (ev: MouseEvent) => { if (!dragRef.current) return; const d = dragRef.current; setView(v => ({ ...v, x: d.ox + (ev.clientX - d.sx) * (W / r.width), y: d.oy + (ev.clientY - d.sy) * (H / r.height) })) }; const up = () => { dragRef.current = null; window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up) }; window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up) }}
+        <svg className="ggSvg" id="ggSvg" ref={svgRef} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" onWheel={onWheel}
+          onMouseDown={e => { const r = svgRef.current!.getBoundingClientRect(); dragRef.current = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, w: r.width, h: r.height } }}
+          onMouseMove={e => { const d = dragRef.current; if (!d) return; setView(v => ({ ...v, x: d.ox + (e.clientX - d.sx) * (W / d.w), y: d.oy + (e.clientY - d.sy) * (H / d.h) })) }}
+          onMouseUp={() => { dragRef.current = null }} onMouseLeave={() => { dragRef.current = null }}
           onClick={(e) => { if (!(e.target as Element).closest('.gnode')) setSel(null) }}>
           <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
-            {data.edges.map((e, i) => {
+            {edges.map((e, i) => {
               const a = byName.get(e.a), b = byName.get(e.b); if (!a || !b) return null
               const on = !!focus && (e.a === focus || e.b === focus)
-              return <line key={i} data-edge={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={on ? relationColor(e.relation) : '#A3ABB5'} strokeWidth={on ? 1.2 + e.strength * 0.45 : 0.8} opacity={on ? 0.95 : 0.12} />
+              return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={on ? e.color : '#A3ABB5'} strokeWidth={on ? 1.2 + e.strength * 0.4 : 0.8} opacity={on ? 0.95 : 0.12} style={{ transition: 'opacity .12s' }} />
             })}
-            {data.nodes.map(n => {
-              const near = !focus || focus === n.name || data.edges.some(e => (e.a === focus && e.b === n.name) || (e.b === focus && e.a === n.name))
-              const dim = q.trim() && !match(n)
-              const hov = hover === n.name, s = sel === n.name
+            {nodes.map(n => {
+              const near = !focus || focus === n.name || relsOf(focus).some(r => r.other === n.name)
+              const isSel = sel === n.name, isHov = hover === n.name
               return (
-                <g key={n.id} className="gnode" data-gnode={n.name} opacity={dim ? 0.15 : near ? 1 : 0.45} style={{ cursor: 'pointer' }}
-                  onMouseEnter={() => setHover(n.name)} onMouseLeave={() => setHover(null)} onClick={() => setSel(n.name)}>
-                  <circle cx={n.x} cy={n.y} r={n.r} fill={n.centers ? n.color : lighten(n.color, 0.45)} stroke={s || hov ? '#0B58CF' : '#FFFFFF'} strokeWidth={s || hov ? 2.6 : 1.4} strokeDasharray={n.centers ? undefined : '3 2.4'} />
-                  <text x={n.x} y={n.y + n.r + 13} fontSize={n.centers ? 13 : 11.5} fontWeight={n.centers ? 600 : 400} textAnchor="middle" fill={s || hov ? '#0B58CF' : n.centers ? '#1A2029' : '#4a5568'}>{n.name}</text>
+                <g key={n.id} className="gnode" data-gnode={n.name} opacity={near ? 1 : 0.3} style={{ cursor: 'pointer' }}
+                  onMouseEnter={() => setHover(n.name)} onMouseLeave={() => setHover(null)} onClick={(e) => { e.stopPropagation(); setSel(n.name) }}>
+                  <circle cx={n.x} cy={n.y} r={n.r} fill={n.ai ? lighten(n.color, 0.5) : n.color} stroke={(isSel || isHov) ? '#0B58CF' : (n.core ? '#FFFFFF' : '#FFFFFF')} strokeWidth={(isSel || isHov) ? 2.4 : (n.core ? 2 : 1.2)} strokeDasharray={n.ai ? '3 2.4' : undefined} />
+                  {n.core && <circle cx={n.x} cy={n.y} r={n.r + 4} fill="none" stroke="#5E8FC7" strokeWidth={1} opacity={0.6} />}
+                  <text x={n.x} y={n.y + n.r + 14} fontSize={n.core ? 13.5 : 12.5} fontWeight={n.core ? 600 : 400} textAnchor="middle" fill={(isSel || isHov) ? '#0B58CF' : (n.core ? '#1A2029' : '#2b3646')}>{n.name}</text>
                 </g>
               )
             })}
           </g>
         </svg>
+        {msg && <div className="ggMsg graphMsg">{msg}</div>}
         {cur && (
           <aside className="ggDetail" id="ggDetail">
-            <div className="crumbPath">{cur.centers ? '曾作为中心概念' : '关联概念'}{cur.year && <> · {cur.year}</>}</div>
+            <div className="muted">{cur.core ? '已展开的中心' : '关联概念'}{cur.ai ? ' · AI 延伸' : ''}</div>
             <h3>{cur.name}</h3>
+            {cur.year && <div className="kv">年份：{cur.year}</div>}
             {cur.origin && <div className="kv">出处：{cur.origin}</div>}
-            {cur.sources.length > 0 && <div className="kv">见于：{cur.sources.map(s => `《${s}》`).join('、')}</div>}
-            <div className="kv muted">关联 {curEdges.length} 个概念</div>
-            <div className="ggRels">
-              {curEdges.map((e, i) => { const other = e.a === cur.name ? e.b : e.a; return (
-                <div key={i} className="ggRel" onClick={() => { const n = byName.get(other); if (n) { setSel(other); centerOn(n) } }}>
-                  <i style={{ background: relationColor(e.relation) }} /><span className="relName">{other}</span><span className="relType">{relationGroup(e.relation)}</span><span className="relS">{'●'.repeat(Math.max(1, Math.min(5, e.strength)))}</span>
-                </div>) })}
+            <div className="ggRels" id="ggRels">
+              {relsOf(cur.name).map(({ e, other }) => (
+                <div key={other} className="ggRel" onClick={() => { const n = byName.get(other); if (n) { setSel(other); centerOn(n) } }}>
+                  <i style={{ background: e.color }} /><span className="relName">{other}</span><span className="relType">{relationGroup(e.relation)}</span><span className="relS">{'●'.repeat(Math.max(1, Math.min(5, e.strength)))}</span>
+                </div>
+              ))}
+              {relsOf(cur.name).length === 0 && <div className="muted">尚无关联，点下方"继续展开"</div>}
             </div>
             <div className="ops">
-              <button className="pri" id="ggExpand" disabled={busy} onClick={expand}>{busy ? '展开中…' : '以此为中心继续展开'}</button>
+              <button className="pri" id="ggExpand" disabled={busy} onClick={() => extract(cur.name, cur)}>{busy ? '展开中…' : '以此为中心继续展开'}</button>
               <button onClick={() => centerOn(cur)}>居中</button>
             </div>
           </aside>
@@ -173,7 +215,7 @@ export default function GlobalGraph({ onClose, onChanged }: Props) {
       </div>
       <div className="ggLegend legend">
         <span><i style={{ background: '#7FAFD9' }} />共通 · 类比 · 例证</span><span><i style={{ background: '#F08A7E' }} />对立 · 承接</span><span><i style={{ background: '#A98BD6' }} />组成 · 依赖</span><span><i style={{ background: '#B0B7C0' }} />相关</span>
-        <span><i className="dashed" />仅作为关联出现</span>
+        <span><i className="dashed" />AI 延伸</span>
       </div>
     </div>
   )

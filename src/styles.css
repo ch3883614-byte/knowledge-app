@@ -147,6 +147,10 @@ foliate-view{display:block;height:100%}
 .ggDetail .ops button:disabled{opacity:.4}
 .ggLegend{position:absolute;left:16px;bottom:12px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .ggMsg{position:absolute;left:50%;bottom:14px;transform:translateX(-50%)}
+.ggStart{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+.ggStart input{border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:16px;width:360px;font-family:inherit}
+.ggStart .pri{border:0;background:var(--ink);color:#fff;border-radius:10px;padding:10px 18px;font-size:14px;cursor:pointer}
+.ggStart .pri:disabled{opacity:.4}
 .side h4 .ai{font-weight:400;color:var(--sub);margin-left:4px;text-transform:none;letter-spacing:0}
 .side .item.topic.lv2{padding-left:22px;font-size:12.5px}
 .side .item.topic.lv3{padding-left:34px;font-size:12px;color:var(--sub)}

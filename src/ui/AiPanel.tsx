@@ -25,6 +25,7 @@ interface Props {
   onGraphSaved?: () => void
   onLocateCfi?: (cfi: string) => void
   settingsVersion?: number // 设置变化时递增，面板据此刷新服务商 / 模式显示
+  onGraphChange?: (g: ConceptGraph) => void // 当前图谱变化（供"概念探索"全屏页作为起点）
 }
 
 interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph; direction?: string; qaId?: string }
@@ -51,7 +52,7 @@ export function renderMd(text: string): ReactNode[] {
   return out
 }
 
-export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, initialGraph, onGraphSaved, onLocateCfi, settingsVersion }: Props) {
+export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, initialGraph, onGraphSaved, onLocateCfi, settingsVersion, onGraphChange }: Props) {
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [cfgLabel, setCfgLabel] = useState(() => labelOf())
@@ -71,6 +72,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
   useEffect(() => { window.__aiMode = mode }, [mode])
   useEffect(() => { setMode(detectMode()); setCfgLabel(labelOf()) }, [settingsVersion])
   useEffect(() => { setGraphs(initialGraph ? [initialGraph] : []); setGraphSel(null) }, [initialGraph])
+  useEffect(() => { const g = graphs[graphs.length - 1]; if (g && onGraphChange) onGraphChange(g) }, [graphs]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setGraphLarge(false) }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [])
   useEffect(() => { if (noteDraft) setDraft('') }, [noteDraft])
 

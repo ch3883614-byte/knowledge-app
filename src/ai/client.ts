@@ -132,9 +132,18 @@ function mockAnswerFor(messages: ChatMessage[]): string {
   if (last.includes('只输出 JSON')) {
     const quoted = (last.match(/「(.+?)」/) || [])[1] ?? '选中文本'
     const center = last.includes('最核心的概念') ? '规训权力' : quoted
+    const alt = !last.includes('最核心的概念') && quoted !== '规训权力'
     return JSON.stringify({
       center,
-      concepts: [
+      concepts: alt ? [
+        { name: '可见性', year: '1975', relation: '组成', strength: 4, origin: '福柯《规训与惩罚》' },
+        { name: '不对称的监视', year: '1975', relation: '例证', strength: 5, origin: '福柯《规训与惩罚》' },
+        { name: '空间安排', year: '1975', relation: '共通', strength: 3, origin: '福柯《规训与惩罚》' },
+        { name: '自我规训', year: '1975', relation: '依赖', strength: 4, origin: 'AI 延伸' },
+        { name: '检查与档案', year: '1975', relation: '组成', strength: 4, origin: '福柯《规训与惩罚》' },
+        { name: `${center}的批评者`, year: '1990', relation: '对立', strength: 3, origin: 'AI 延伸' },
+        { name: `${center}的当代形态`, year: '2020', relation: '承接', strength: 3, origin: 'AI 延伸' },
+      ] : [
         { name: '规训权力', year: '1975', relation: '共通', strength: 5, origin: '福柯《规训与惩罚》' },
         { name: '全景敞视主义', year: '1975', relation: '组成', strength: 5, origin: '福柯《规训与惩罚》' },
         { name: '规范化裁决', year: '1975', relation: '组成', strength: 5, origin: '福柯《规训与惩罚》' },

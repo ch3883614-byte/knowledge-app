@@ -167,6 +167,14 @@ async def main():
             results['global_detail_rels'] = await pg.eval_on_selector_all('#ggDetail .ggRel', 'e=>e.length')
             await pg.fill('#ggSearch', '规训'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(400)
             results['global_search_selects'] = await pg.text_content('#ggDetail h3')
+            await pg.fill('#ggSearch', '可见性'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(300)
+            results['global_expand_target'] = await pg.text_content('#ggDetail h3')
+            await pg.click('#ggExpand')
+            for _ in range(200):
+                if '已围绕' in ((await pg.text_content('.ggMsg')) or ''): break
+                await pg.wait_for_timeout(100)
+            results['global_expand_nodes'] = await pg.eval_on_selector_all('#globalGraph .gnode', 'e=>e.length')
+            results['global_expand_msg'] = await pg.text_content('.ggMsg')
             await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
             results['global_closed'] = not (await pg.is_visible('#globalGraph'))
             # 翻页切换
