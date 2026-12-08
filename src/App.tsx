@@ -9,8 +9,9 @@ import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, de
   listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph,
   listTopics, renameTopic, deleteTopic, classifiedItems, setTopicFor, type Topic, type ClassifiedItem } from './store/db'
 import { classifyPending } from './ai/classify'
-import { detectMode, DEFAULT_MODEL } from './ai/client'
+import { detectMode, aiConfig } from './ai/client'
 import TopicPage from './ui/TopicPage'
+import Drawer, { loadSettings, THEMES, type Settings } from './ui/Drawer'
 import { pickBookFile, openBookByPath } from './store/files'
 import { toOpenableFile } from './convert/converters'
 import { saveConceptSet } from './store/db'
@@ -53,7 +54,11 @@ export default function App() {
   const [noteDraft, setNoteDraft] = useState<SelectionInfo | null>(null)
   const [fontSize, setFontSize] = useState(17)
   const [pdfScale, setPdfScale] = useState(1.4)
-  const [flow, setFlow] = useState<'scrolled' | 'paginated'>('scrolled')
+  const [flow, setFlow] = useState<'scrolled' | 'paginated'>(loadSettings().defaultFlow)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<'favorites' | 'settings'>('favorites')
+  const [settings, setSettings] = useState<Settings>(() => loadSettings())
+  const [settingsVersion, setSettingsVersion] = useState(0)
   const [loc, setLoc] = useState<LocationInfo | null>(null)
   const [sideW, setSideW] = useState(220), [panelW, setPanelW] = useState(400)
   const [sideOpen, setSideOpen] = useState(true), [panelOpen, setPanelOpen] = useState(true)
@@ -68,6 +73,16 @@ export default function App() {
   const saveLocTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const refresh = async () => setDbCounts(await counts())
+  useEffect(() => {
+    const st = settings
+    localStorage.setItem('ks.ai.provider', st.provider); localStorage.setItem('ks.ai.base', st.baseUrl); localStorage.setItem('ks.ai.model', st.model)
+    localStorage.setItem('ks.ai.key', st.apiKey); localStorage.setItem('ks.ai.mode', st.mode); localStorage.setItem('ks.theme', st.theme)
+    localStorage.setItem('ks.autoclassify', st.autoClassify ? '1' : '0'); localStorage.setItem('ks.flow.default', st.defaultFlow)
+    const th = THEMES.find(t => t.id === st.theme) ?? THEMES[0]
+    document.documentElement.style.setProperty('--reader-bg', th.bg); document.documentElement.style.setProperty('--reader-fg', th.fg ?? '#1A2029')
+    setSettingsVersion(v => v + 1)
+  }, [settings])
+  useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawerOpen(false) }; document.addEventListener('keydown', h); return () => document.removeEventListener('keydown', h) }, [])
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 2600); return () => clearTimeout(t) }, [notice])
   const reloadTopics = async () => { setTopics(await listTopics()); setClassified(await classifiedItems()) }
   // AI 自动归类：标注 / 收藏变化后稍等片刻，把未归类条目分批交给模型
@@ -76,13 +91,13 @@ export default function App() {
     classifyingRef.current = true
     try {
       const mode = detectMode()
-      const n = await classifyPending({ mode, apiKey: localStorage.getItem('ks.ai.key') ?? '', model: DEFAULT_MODEL, onProgress: k => setClassStatus(`AI 正在归类 ${k} 条…`) })
+      const cfg = aiConfig(); const n = await classifyPending({ mode, apiKey: cfg.apiKey, model: cfg.model, onProgress: k => setClassStatus(`AI 正在归类 ${k} 条…`) })
       if (n) setNotice(`AI 已归类 ${n} 条`)
       await reloadTopics(); refresh()
     } catch (e: any) { console.warn('归类失败', e); setClassStatus('归类失败：' + (e.message || e)) }
     finally { classifyingRef.current = false; setTimeout(() => setClassStatus(''), 1500) }
   }
-  useEffect(() => { const t = setTimeout(runClassification, 1500); return () => clearTimeout(t) }, [annotations, favorites]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!settings.autoClassify) return; const t = setTimeout(runClassification, 1500); return () => clearTimeout(t) }, [annotations, favorites, settings.autoClassify]) // eslint-disable-line react-hooks/exhaustive-deps
   const locateClassified = async (it: ClassifiedItem) => {
     const ok = await openSourceById(it.source_id || '')
     if (!ok) { setNotice('找不到这本书的文件，请重新导入'); return }
@@ -252,13 +267,13 @@ export default function App() {
   return (
     <div className="app-root">
       <header className="topbar">
-        <span className="brand">个人知识系统</span>
-        <span className="tag">v0.8 预览版</span>
+        <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
+        <span className="tag">v0.9 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
         <nav className="stats">
-          {Object.entries(dbCounts).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库', topics: '议题' } as Record<string, string>)[k] ?? k} {v}</span>)}
+          {Object.entries(dbCounts).filter(([k]) => k !== 'topic_items').map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库', topics: '议题' } as Record<string, string>)[k] ?? k} {v}</span>)}
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
@@ -277,7 +292,7 @@ export default function App() {
             onFont={d => { const f = fontSize + d; setFontSize(f); apiRef.current?.setFontSize(f) }}
             onPdfScale={f => setPdfScale(s => clamp(s * f, 0.6, 3))}
             onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }} />}
-          {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi}
+          {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi} theme={THEMES.find(t => t.id === settings.theme) ?? THEMES[0]}
             onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
             onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady} />}
           {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
@@ -287,17 +302,18 @@ export default function App() {
           </>)}
         </main>
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}
-        {panelOpen && <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft} favorites={favorites}
+        {panelOpen && <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft}
           onSaveNote={onSaveNote} onUpdateNote={async (id, text) => { await updateAnnotationNote(id, text); setAnnotations(a => a.map(x => x.id === id ? { ...x, note: text } : x)) }}
-          onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation} onDeleteFavorite={onDeleteFavorite} onGoToFavorite={onGoToFavorite}
-          initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)}
-          topics={topics} classified={classified} classStatus={classStatus}
-          onLocateClassified={locateClassified}
-          onMoveClassified={async (it, tid) => { await setTopicFor(it.kind, it.id, tid); await reloadTopics() }}
-          onRenameTopic={async (id, n) => { await renameTopic(id, n); await reloadTopics() }}
-          onDeleteTopic={async id => { await deleteTopic(id); await reloadTopics(); refresh() }} />}
+          onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation}
+          initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)} settingsVersion={settingsVersion}
+/>}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
+      <Drawer open={drawerOpen} initialTab={drawerTab} onClose={() => setDrawerOpen(false)} favorites={favorites} topics={topics} classified={classified} classStatus={classStatus}
+        settings={settings} onChange={patch => setSettings(st => ({ ...st, ...patch }))}
+        onLocateClassified={locateClassified} onMoveClassified={async (it, tid) => { await setTopicFor(it.kind, it.id, tid); await reloadTopics() }}
+        onRenameTopic={async (id, n) => { await renameTopic(id, n); await reloadTopics() }} onDeleteTopic={async id => { await deleteTopic(id); await reloadTopics(); refresh() }}
+        onGoToFavorite={onGoToFavorite} onDeleteFavorite={onDeleteFavorite} />
     </div>
   )
 }

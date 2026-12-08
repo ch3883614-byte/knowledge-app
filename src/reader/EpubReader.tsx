@@ -16,10 +16,14 @@ interface Props {
   onRelocate?: (loc: LocationInfo) => void
   onAnnotationClick?: (cfi: string) => void
   onReady: (api: ReaderApi) => void
+  theme?: { bg: string; fg?: string } // 阅读背景（设置页可选）
 }
-
-const cssFor = (size: number) => `
-  html { font-size: ${size}px !important; }
+type ThemeSpec = { bg: string; fg?: string }
+const themeRef: { current: ThemeSpec } = { current: { bg: '#FFFFFF' } }
+const cssFor = (size: number, theme = themeRef.current) => `
+  html { font-size: ${size}px !important; background: ${theme.bg} !important; }
+  body { background: ${theme.bg} !important; }
+  ${theme.fg ? `body, body * { color: ${theme.fg} !important; }` : ''}
   body, p, li, div, blockquote, dd, dt, td, th { font-size: ${size}px !important; line-height: 1.85 !important; }
   h1 { font-size: ${Math.round(size * 1.6)}px !important; } h2 { font-size: ${Math.round(size * 1.4)}px !important; }
   h3 { font-size: ${Math.round(size * 1.2)}px !important; } h4, h5, h6 { font-size: ${size}px !important; }
@@ -28,7 +32,9 @@ const cssFor = (size: number) => `
   img, svg, video { max-width: 100% !important; height: auto !important; }
 `
 
-export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady }: Props) {
+export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme }: Props) {
+  const applyThemeRef = useRef<(t: ThemeSpec) => void>(() => {})
+  useEffect(() => { themeRef.current = theme ?? { bg: '#FFFFFF' }; applyThemeRef.current(themeRef.current) }, [theme])
   const hostRef = useRef<HTMLDivElement>(null)
   const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick })
   cbRef.current = { onSelect, onRelocate, onAnnotationClick }
@@ -95,6 +101,7 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     // 鼠标在章节下方空白处（iframe 之外）时，滚轮事件只会到达外层，这里再挂一份
     view.addEventListener('wheel', wheelHandler, { passive: false })
 
+    applyThemeRef.current = (t) => { themeRef.current = t; view.renderer?.setStyles?.(cssFor(fontSize, t)) }
     view.addEventListener('relocate', (e: any) => {
       const d = e.detail || {}
       cbRef.current.onRelocate?.({ cfi: d.cfi ?? '', fraction: d.fraction ?? 0, label: d.tocItem?.label ?? '' })
@@ -109,6 +116,7 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
         view.renderer?.setStyles?.(cssFor(fontSize))
       },
       setFlow: (flow: 'scrolled' | 'paginated') => { view.renderer?.setAttribute('flow', flow) },
+      setTheme: (t: { bg: string; fg?: string }) => { themeRef.current = t; view.renderer?.setStyles?.(cssFor(fontSize, t)) },
       goLeft: () => view.goLeft?.(),
       goRight: () => view.goRight?.(),
       toc: [],

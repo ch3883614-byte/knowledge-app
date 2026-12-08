@@ -9,6 +9,7 @@ export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: s
 export interface StreamOptions {
   mode: AiMode
   apiKey?: string
+  baseUrl?: string
   model: string
   json?: boolean
   signal?: AbortSignal
@@ -16,6 +17,21 @@ export interface StreamOptions {
 }
 
 export const DEFAULT_MODEL = 'deepseek-chat'
+/** 可切换的 AI 服务商（均为 OpenAI 兼容接口） */
+export const PROVIDERS: Array<{ id: string; name: string; baseUrl: string; model: string }> = [
+  { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+  { id: 'zhipu', name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+  { id: 'doubao', name: '豆包（火山方舟）', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-lite-32k' },
+  { id: 'custom', name: '自定义（OpenAI 兼容）', baseUrl: '', model: '' },
+]
+export interface AiConfig { provider: string; baseUrl: string; model: string; apiKey: string }
+/** 读取当前 AI 配置（设置页可改，存于本机） */
+export function aiConfig(): AiConfig {
+  const provider = localStorage.getItem('ks.ai.provider') || 'deepseek'
+  const preset = PROVIDERS.find(p => p.id === provider) ?? PROVIDERS[0]
+  return { provider, baseUrl: (localStorage.getItem('ks.ai.base') || preset.baseUrl).replace(/\/+$/, ''), model: localStorage.getItem('ks.ai.model') || preset.model, apiKey: localStorage.getItem('ks.ai.key') ?? '' }
+}
+export function currentModel(): string { return aiConfig().model }
 
 export function detectMode(): AiMode {
   const saved = localStorage.getItem('ks.ai.mode')
@@ -37,23 +53,23 @@ async function tauriStream(messages: ChatMessage[], opt: StreamOptions) {
   const ch = new Channel<string | { text: string }>()
   ch.onmessage = (m) => { const delta = typeof m === 'string' ? m : (m?.text ?? ''); full += delta; opt.onDelta(delta) }
   const result = await invoke<string>('ask_deepseek', {
-    apiKey: opt.apiKey ?? '', model: opt.model, messages, json: !!opt.json, onDelta: ch,
+    apiKey: opt.apiKey ?? '', baseUrl: opt.baseUrl || 'https://api.deepseek.com', model: opt.model, messages, json: !!opt.json, onDelta: ch,
   })
   return result || full
 }
 
 /* ---------- 2. 浏览器直连 ---------- */
 async function directStream(messages: ChatMessage[], opt: StreamOptions) {
-  if (!opt.apiKey) throw new Error('未填写 DeepSeek API 密钥（设置中填写，或切换到模拟模式）')
+  if (!opt.apiKey) throw new Error('未填写 API 密钥（点左上角「个人知识系统」→ 设置 → AI 配置）')
   const body: Record<string, unknown> = { model: opt.model, messages, stream: true }
   if (opt.json) body.response_format = { type: 'json_object' }
-  const res = await fetch('https://api.deepseek.com/chat/completions', {
+  const res = await fetch(`${opt.baseUrl || 'https://api.deepseek.com'}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opt.apiKey}` },
     body: JSON.stringify(body),
     signal: opt.signal,
   })
-  if (!res.ok || !res.body) throw new Error(`DeepSeek 请求失败：HTTP ${res.status} ${await res.text().catch(() => '')}`)
+  if (!res.ok || !res.body) throw new Error(`AI 请求失败：HTTP ${res.status} ${await res.text().catch(() => '')}`)
   return readSse(res.body, opt.onDelta)
 }
 

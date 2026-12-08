@@ -80,6 +80,7 @@ export interface ReaderApi {
   deleteAnnotation: (cfi: string) => void
   lastCfi: () => string
   setPdfScale?: (s: number) => void
+  setTheme?: (t: { bg: string; fg?: string }) => void
 }
 
 export interface LocationInfo { cfi: string; fraction: number; label: string; total?: number }

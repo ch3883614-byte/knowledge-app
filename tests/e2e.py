@@ -28,6 +28,13 @@ SELECT_JS = """([start, end]) => {
   return sel.toString();
 }"""
 
+async def ensure_drawer(pg, tab: str = 'favorites'):
+    if not (await pg.is_visible('#drawer')):
+        await pg.click('#brand'); await pg.wait_for_timeout(300)
+    if not (await pg.is_visible('#drawer')):
+        await pg.click('#brand'); await pg.wait_for_timeout(300)
+    await pg.click(f'[data-drawer-tab="{tab}"]'); await pg.wait_for_timeout(200)
+
 async def wait_count(page, key, n):
     for _ in range(200):
         c = await page.evaluate('window.__db.counts()')
@@ -109,16 +116,21 @@ async def main():
             await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
             await pg.click('.selmenu button[data-act="favorite"]'); await pg.wait_for_timeout(500)
             results['favorites_after_add'] = (await pg.evaluate('window.__db.counts()'))['favorites']
-            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(200)
-            await pg.click('[data-fav-view="list"]'); await pg.wait_for_timeout(300)
-            results['favorites_listed'] = await pg.eval_on_selector_all('#favoritesTab .anno.fav', 'e=>e.length')
-            results['favorite_source_title'] = await pg.text_content('#favoritesTab .anno.fav .srcTitle')
-            await pg.click('#favoritesTab .anno.fav .tiny:not(.danger)'); await pg.wait_for_timeout(600)
+            results['panel_tabs_five'] = [t.strip() for t in await pg.eval_on_selector_all('#ptabs button', 'e=>e.map(b=>b.textContent)')]
+            await ensure_drawer(pg)
+            await pg.click('#drawer [data-fav-view="list"]'); await pg.wait_for_timeout(300)
+            results['drawer_opened'] = await pg.is_visible('#drawer')
+            results['favorites_listed'] = await pg.eval_on_selector_all('#favoritesList .anno.fav', 'e=>e.length')
+            results['favorite_source_title'] = await pg.text_content('#favoritesList .anno.fav .srcTitle')
+            await pg.click('#favoritesList .anno.fav .tiny:not(.danger)'); await pg.wait_for_timeout(600)
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
             results['favorite_goto_ok'] = await pg.evaluate("!!document.querySelector('foliate-view')")  # 未报错即视为定位成功
             results['favorite_outline_drawn'] = await pg.evaluate("document.querySelector('foliate-view').renderer.getContents()[0].overlayer.element.childElementCount > 0")
-            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(200)
-            await pg.click('#favoritesTab .anno.fav button[data-unfav]'); await pg.wait_for_timeout(500)
+            await ensure_drawer(pg); await pg.click('#drawer [data-fav-view="list"]'); await pg.wait_for_timeout(300)
+            results['panel_tabs_five'] = [t.strip() for t in await pg.eval_on_selector_all('#ptabs button', 'e=>e.map(b=>b.textContent)')]
+            await pg.click('#favoritesList .anno.fav button[data-unfav]'); await pg.wait_for_timeout(500)
             results['favorites_after_remove'] = (await pg.evaluate('window.__db.counts()'))['favorites']
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
             # 摘要 + 概念抽取（重新选中后通过菜单）
             await pg.click('#ptabs button[data-tab="ask"]')
             await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
@@ -275,11 +287,12 @@ async def main():
             await pg.wait_for_timeout(600)
             results['auto_topics'] = await pg.eval_on_selector_all('.side .item.topic', 'e=>e.map(x=>x.textContent)')
             results['no_topic_selector'] = not (await pg.is_visible('#topicSelect'))
-            await pg.click('#ptabs button[data-tab="favorites"]'); await pg.wait_for_timeout(400)
+            await ensure_drawer(pg)
             results['topic_tree_nodes'] = await pg.eval_on_selector_all('#topicTree .tnode > .trow .tname', 'e=>e.map(x=>x.textContent)')
             results['topic_tree_items'] = await pg.eval_on_selector_all('#topicTree .tirow', 'e=>e.length')
             results['topic_tree_badges'] = await pg.eval_on_selector_all('#topicTree .tirow .badge', 'e=>e.map(x=>x.textContent)')
             results['topic_tree_sources'] = await pg.eval_on_selector_all('#topicTree .tirow .srcTitle', 'e=>e.map(x=>x.textContent)')
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
             await pg.click('.side .item.topic.lv1'); await pg.wait_for_timeout(500)
             results['topic_page_opened'] = await pg.is_visible('#topicPage')
             results['topic_page_items'] = await pg.eval_on_selector_all('#topicPage .titem', 'e=>e.length')
@@ -312,6 +325,25 @@ async def main():
             fr = [f for f in pg.frames if f != pg.main_frame][-1]
             results['docx_rich'] = {'strong': await fr.evaluate("document.querySelectorAll('strong').length"), 'table': await fr.evaluate("document.querySelectorAll('table').length"), 'img': await fr.evaluate("document.querySelectorAll('img').length")}
             results['bookshelf_formats'] = await pg.eval_on_selector_all('.side .book small', 'e=>e.map(x=>x.textContent)')
+            # ---- 界面：五列标签、隐藏书架正文仍在、抽屉设置（主题 / 服务商） ----
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+            await pg.click('[data-sample="sample.epub"]'); await pg.wait_for_timeout(2000)
+            w0 = await pg.evaluate("document.querySelector('#reader').getBoundingClientRect().width")
+            await pg.click('#togSide'); await pg.wait_for_timeout(400)
+            w1 = await pg.evaluate("document.querySelector('#reader').getBoundingClientRect().width")
+            results['hide_side_keeps_reader'] = w1 >= w0
+            await pg.click('#togSide'); await pg.wait_for_timeout(300)
+            await ensure_drawer(pg, 'settings')
+            results['settings_visible'] = await pg.is_visible('#settingsTab')
+            await pg.select_option('#aiProvider', 'zhipu'); await pg.wait_for_timeout(200)
+            results['provider_switch'] = [await pg.eval_on_selector('#aiBaseUrl', 'e=>e.value'), await pg.eval_on_selector('#aiModel', 'e=>e.value')]
+            await pg.select_option('#aiProvider', 'deepseek')
+            await pg.click('[data-theme="night"]'); await pg.wait_for_timeout(600)
+            fr2 = [f for f in pg.frames if f != pg.main_frame][-1]
+            results['night_theme'] = [await fr2.evaluate("getComputedStyle(document.body).backgroundColor"), await fr2.evaluate("getComputedStyle(document.querySelector('p')).color")]
+            await pg.click('[data-theme="white"]'); await pg.wait_for_timeout(400)
+            await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+            results['drawer_closed_esc'] = not (await pg.is_visible('#drawer'))
             results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:

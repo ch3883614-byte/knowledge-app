@@ -16,6 +16,7 @@ struct Delta {
 #[tauri::command]
 async fn ask_deepseek(
     api_key: String,
+    base_url: String,
     model: String,
     messages: serde_json::Value,
     json: bool,
@@ -33,7 +34,7 @@ async fn ask_deepseek(
 
     let client = reqwest::Client::new();
     let resp = client
-        .post("https://api.deepseek.com/chat/completions")
+        .post(format!("{}/chat/completions", base_url.trim_end_matches('/')))
         .bearer_auth(api_key)
         .json(&body)
         .send()
