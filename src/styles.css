@@ -121,6 +121,7 @@ foliate-view{display:block;height:100%}
 .tirow .excerpt{cursor:pointer}
 .tirow .tnote{color:#8a5a00;font-size:12px;margin-top:3px}
 .tirow .tmove{max-width:170px}
+.topicPath{margin-left:auto;font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
 .side h4 .ai{font-weight:400;color:var(--sub);margin-left:4px;text-transform:none;letter-spacing:0}
 .side .item.topic.lv2{padding-left:22px;font-size:12.5px}
 .side .item.topic.lv3{padding-left:34px;font-size:12px;color:var(--sub)}

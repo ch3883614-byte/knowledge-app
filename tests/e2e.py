@@ -112,24 +112,23 @@ async def main():
             results['annotations_after_note'] = await pg.evaluate('window.__db.annotations()')
             results['notes_listed'] = await pg.eval_on_selector_all('.notes .anno', 'e=>e.length')
             results['note_text_saved'] = await pg.evaluate("document.querySelector('.notes .anno:last-child textarea').value")
-            # 收藏：选中 → ★ 收藏 → 收藏夹显示来源与摘句 → 定位 → 取消收藏
+            # 收藏功能已并入划线/笔记：菜单不再有「收藏」；抽屉「按时间列表」列出全部划线与笔记并可定位
+            results['menu_no_favorite'] = '★ 收藏' not in ''.join(await pg.eval_on_selector_all('.selmenu button', 'e=>e.map(b=>b.textContent)'))
             await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
-            await pg.click('.selmenu button[data-act="favorite"]'); await pg.wait_for_timeout(500)
-            results['favorites_after_add'] = (await pg.evaluate('window.__db.counts()'))['favorites']
+            await pg.click('.selmenu button[data-act="underline"]'); await pg.wait_for_timeout(500)
             results['panel_tabs_five'] = [t.strip() for t in await pg.eval_on_selector_all('#ptabs button', 'e=>e.map(b=>b.textContent)')]
             await ensure_drawer(pg)
             await pg.click('#drawer [data-fav-view="list"]'); await pg.wait_for_timeout(300)
             results['drawer_opened'] = await pg.is_visible('#drawer')
-            results['favorites_listed'] = await pg.eval_on_selector_all('#favoritesList .anno.fav', 'e=>e.length')
-            results['favorite_source_title'] = await pg.text_content('#favoritesList .anno.fav .srcTitle')
-            await pg.click('#favoritesList .anno.fav .tiny:not(.danger)'); await pg.wait_for_timeout(600)
+            for _ in range(50):
+                if (await pg.eval_on_selector_all('#timelineList .anno', 'e=>e.length')) > 0: break
+                await pg.wait_for_timeout(100)
+            results['timeline_listed'] = await pg.eval_on_selector_all('#timelineList .anno', 'e=>e.length')
+            results['timeline_badges'] = await pg.eval_on_selector_all('#timelineList .anno .badge', 'e=>e.map(x=>x.textContent)')
+            results['timeline_source_title'] = await pg.text_content('#timelineList .anno .srcTitle')
+            await pg.click('#timelineList .anno .excerpt'); await pg.wait_for_timeout(600)
+            results['timeline_goto_ok'] = await pg.evaluate("!!document.querySelector('foliate-view')")
             await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
-            results['favorite_goto_ok'] = await pg.evaluate("!!document.querySelector('foliate-view')")  # 未报错即视为定位成功
-            results['favorite_outline_drawn'] = await pg.evaluate("document.querySelector('foliate-view').renderer.getContents()[0].overlayer.element.childElementCount > 0")
-            await ensure_drawer(pg); await pg.click('#drawer [data-fav-view="list"]'); await pg.wait_for_timeout(300)
-            results['panel_tabs_five'] = [t.strip() for t in await pg.eval_on_selector_all('#ptabs button', 'e=>e.map(b=>b.textContent)')]
-            await pg.click('#favoritesList .anno.fav button[data-unfav]'); await pg.wait_for_timeout(500)
-            results['favorites_after_remove'] = (await pg.evaluate('window.__db.counts()'))['favorites']
             await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
             # 摘要 + 概念抽取（重新选中后通过菜单）
             await pg.click('#ptabs button[data-tab="ask"]')
@@ -287,7 +286,7 @@ async def main():
             await pg.wait_for_timeout(600)
             results['auto_topics'] = await pg.eval_on_selector_all('.side .item.topic', 'e=>e.map(x=>x.textContent)')
             results['no_topic_selector'] = not (await pg.is_visible('#topicSelect'))
-            await ensure_drawer(pg)
+            await ensure_drawer(pg); await pg.click('#drawer [data-fav-view="topic"]'); await pg.wait_for_timeout(300)
             results['topic_tree_nodes'] = await pg.eval_on_selector_all('#topicTree .tnode > .trow .tname', 'e=>e.map(x=>x.textContent)')
             results['topic_tree_items'] = await pg.eval_on_selector_all('#topicTree .tirow', 'e=>e.length')
             results['topic_tree_badges'] = await pg.eval_on_selector_all('#topicTree .tirow .badge', 'e=>e.map(x=>x.textContent)')

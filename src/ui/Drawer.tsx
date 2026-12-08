@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react'
 import TopicTree from './TopicTree'
 import { aiConfig, PROVIDERS } from '../ai/client'
-import type { FavoriteRecord } from '../types'
 import type { Topic, ClassifiedItem } from '../store/db'
 
 export type ReaderTheme = 'white' | 'sepia' | 'green' | 'night'
@@ -32,7 +31,6 @@ interface Props {
   open: boolean
   initialTab?: 'favorites' | 'settings'
   onClose: () => void
-  favorites: FavoriteRecord[]
   topics: Topic[]
   classified: ClassifiedItem[]
   classStatus: string
@@ -42,8 +40,6 @@ interface Props {
   onMoveClassified: (it: ClassifiedItem, topicId: string) => void
   onRenameTopic: (id: string, name: string) => void
   onDeleteTopic: (id: string) => void
-  onGoToFavorite: (f: FavoriteRecord) => void
-  onDeleteFavorite: (id: string) => void
 }
 
 export default function Drawer(p: Props) {
@@ -85,16 +81,16 @@ export default function Drawer(p: Props) {
                 <TopicTree topics={p.topics} items={p.classified} status={p.classStatus}
                   onLocate={p.onLocateClassified} onMove={p.onMoveClassified} onRename={p.onRenameTopic} onDelete={p.onDeleteTopic} />
               )}
-              {favView === 'list' && (<div className="notes" id="favoritesList">
-                <div className="hint">选中正文 → 菜单里点「★ 收藏」。下面是跨书的收藏，点击摘句即可打开所在的书并定位。</div>
-                {p.favorites.length === 0 && <div className="muted">还没有收藏</div>}
-                {p.favorites.map(f => (
-                  <div key={f.id} className="anno fav" data-fav={f.id}>
-                    <div className="annoHead"><span className="badge fav">★ 收藏</span><span className="srcTitle" title={f.source_title}>{f.source_title.startsWith('《') ? f.source_title : `《${f.source_title}》`}</span><span className="when">{f.created_at.slice(0, 10)}</span></div>
-                    <div className="excerpt favText" onClick={() => p.onGoToFavorite(f)}>{f.text_excerpt}</div>
-                    <div className="annoOps"><button className="tiny" onClick={() => p.onGoToFavorite(f)}>定位</button><button className="tiny danger" data-unfav={f.id} onClick={() => p.onDeleteFavorite(f.id)}>取消收藏</button></div>
+              {favView === 'list' && (<div className="notes" id="timelineList">
+                <div className="hint">全部划线、下划线、批注与笔记，按时间倒序；点击文字定位到原文。</div>
+                {[...p.classified].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')).map(it => (
+                  <div key={it.id} className={'anno' + (it.kind === 'favorite' ? ' fav' : '')} data-item={it.id}>
+                    <div className="annoHead"><span className={'badge ' + (it.kind === 'favorite' ? 'fav' : '')}>{it.label}</span><span className="srcTitle" title={it.source_title}>{it.source_title ? (it.source_title.startsWith('《') ? it.source_title : `《${it.source_title}》`) : ''}</span><span className="when">{(it.created_at || '').slice(0, 10)}</span>{it.topic_path && <span className="topicPath" title="所属议题">{it.topic_path}</span>}</div>
+                    <div className="excerpt" onClick={() => p.onLocateClassified(it)}>{it.text}</div>
+                    {it.note && <div className="tnote">我的笔记：{it.note}</div>}
                   </div>
                 ))}
+                {p.classified.length === 0 && <div className="muted">还没有划线或笔记</div>}
               </div>)}
             </div>
           )}

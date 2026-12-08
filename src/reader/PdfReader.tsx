@@ -18,7 +18,7 @@ interface Props {
   initialPage?: number
   onSelect: (sel: SelectionInfo) => void
   onPageChange?: (current: number, total: number) => void
-  onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void }) => void
+  onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void; goToPage: (n: number) => void }) => void
   maxPages?: number
 }
 
@@ -154,7 +154,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       totalRef.current = n
       if (initialPage > 1) { const el = pageEls()[Math.min(n, initialPage) - 1]; if (el) host.scrollTop = Math.max(0, el.offsetTop - 24) }
       cbRef.current.onPageChange?.(currentPage(), n)
-      cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next })
+      cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next, goToPage })
       window.__pdfReady = true
     })().catch(err => console.error('打开 PDF 失败', err))
 

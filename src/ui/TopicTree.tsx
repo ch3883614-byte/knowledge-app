@@ -31,7 +31,7 @@ export default function TopicTree({ topics, items, status, onLocate, onMove, onR
   }, [topics, items])
 
   const render = (n: Node, depth: number) => {
-    const isOpen = open[n.topic.id] ?? depth < 2
+    const isOpen = open[n.topic.id] ?? true // 默认全部展开，避免只看到计数看不到条目
     return (
       <div className="tnode" key={n.topic.id} data-topic-node={n.topic.id}>
         <div className="trow" style={{ paddingLeft: 8 + depth * 16 }}>
@@ -57,8 +57,8 @@ export default function TopicTree({ topics, items, status, onLocate, onMove, onR
 
   return (
     <div className="topicTree" id="topicTree">
-      <div className="hint">你的划线、下划线、批注、收藏和笔记会由 AI 自动归入议题（可按作者 / 流派 / 阶段 / 观点逐级细分）。双击议题名可改名。{status && <span className="cstatus" id="classStatus">{status}</span>}</div>
-      {tree.roots.length === 0 && <div className="muted">还没有归类结果。先在正文里做一些划线或收藏，AI 会自动整理。</div>}
+      <div className="hint">你的划线、下划线、批注和笔记会由 AI 自动归入议题（可按作者 / 流派 / 阶段 / 观点逐级细分）。双击议题名可改名。{status && <span className="cstatus" id="classStatus">{status}</span>}</div>
+      {tree.roots.length === 0 && <div className="muted">还没有归类结果。先在正文里做一些划线或笔记，AI 会自动整理。</div>}
       {tree.roots.map(n => render(n, 0))}
       {tree.loose.length > 0 && <div className="muted" style={{ marginTop: 8 }}>还有 {tree.loose.length} 条等待归类…</div>}
     </div>

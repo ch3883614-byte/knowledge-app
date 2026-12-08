@@ -64,7 +64,7 @@ export default function App() {
   const [sideOpen, setSideOpen] = useState(true), [panelOpen, setPanelOpen] = useState(true)
   const apiRef = useRef<ReaderApi | null>(null)
   const [readerApi, setReaderApi] = useState<ReaderApi | null>(null)
-  const [pdfApi, setPdfApi] = useState<{ applyAnnotations: (l: AnnotationRecord[]) => void } | null>(null)
+  const [pdfApi, setPdfApi] = useState<{ applyAnnotations: (l: AnnotationRecord[]) => void; goToPage?: (n: number) => void } | null>(null)
   const filesById = useRef(new Map<string, File>())
   const pendingGoTo = useRef<string | null>(null)
   const locById = useRef(new Map<string, string>())
@@ -192,6 +192,13 @@ export default function App() {
   const onReady = (api: ReaderApi) => {
     apiRef.current = api; setReaderApi(api)
     const target = pendingGoTo.current
+    if (target && target.startsWith('pdf:page:')) {
+      // PDF 条目定位：跳到对应页并短暂高亮该页
+      pendingGoTo.current = null
+      const n = Number(target.split(':')[2]) || 1
+      pdfApi?.goToPage?.(n)
+      return
+    }
     if (target) {
       pendingGoTo.current = null
       api.goTo(target).then(() => {
@@ -268,12 +275,12 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.9 预览版</span>
+        <span className="tag">v0.9.1 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
         <nav className="stats">
-          {Object.entries(dbCounts).filter(([k]) => k !== 'topic_items').map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库', topics: '议题' } as Record<string, string>)[k] ?? k} {v}</span>)}
+          {Object.entries(dbCounts).filter(([k]) => !['topic_items', 'favorites'].includes(k)).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库', topics: '议题' } as Record<string, string>)[k] ?? k} {v}</span>)}
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
@@ -298,7 +305,7 @@ export default function App() {
           {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             onPageChange={(cur, total) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); updateSourceLocation(src.id, `page:${cur}`) } }}
-            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
+            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
           </>)}
         </main>
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}
@@ -309,11 +316,10 @@ export default function App() {
 />}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
-      <Drawer open={drawerOpen} initialTab={drawerTab} onClose={() => setDrawerOpen(false)} favorites={favorites} topics={topics} classified={classified} classStatus={classStatus}
+      <Drawer open={drawerOpen} initialTab={drawerTab} onClose={() => setDrawerOpen(false)} topics={topics} classified={classified} classStatus={classStatus}
         settings={settings} onChange={patch => setSettings(st => ({ ...st, ...patch }))}
         onLocateClassified={locateClassified} onMoveClassified={async (it, tid) => { await setTopicFor(it.kind, it.id, tid); await reloadTopics() }}
-        onRenameTopic={async (id, n) => { await renameTopic(id, n); await reloadTopics() }} onDeleteTopic={async id => { await deleteTopic(id); await reloadTopics(); refresh() }}
-        onGoToFavorite={onGoToFavorite} onDeleteFavorite={onDeleteFavorite} />
+        onRenameTopic={async (id, n) => { await renameTopic(id, n); await reloadTopics() }} onDeleteTopic={async id => { await deleteTopic(id); await reloadTopics(); refresh() }} />
     </div>
   )
 }
