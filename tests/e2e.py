@@ -266,6 +266,49 @@ async def main():
             results['progress_restored'] = results['progress_restored_cfi'] == last_cfi[:10]
             await pg.click('#ptabs button[data-tab="graph"]'); await pg.wait_for_timeout(400)
             results['graph_restored_on_reopen'] = (await pg.eval_on_selector_all('.gnode', 'e=>e.length')) >= 6
+            # ---- 议题：新建 → 选中加入议题 → 议题页加入材料 → 跨材料提问 → 图谱概念加入议题 ----
+            await pg.click('#ptabs button[data-tab="ask"]')
+            await pg.fill('#newTopic', '规训与绩效社会'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(500)
+            results['topic_page_opened'] = await pg.is_visible('#topicPage')
+            results['topic_select_options'] = await pg.eval_on_selector_all('#topicSelect option', 'e=>e.map(o=>o.textContent)')
+            await pg.click('[data-sample="sample.epub"]')
+            frame = None
+            for _ in range(100):
+                for f in pg.frames:
+                    if f != pg.main_frame:
+                        try:
+                            if await f.evaluate("() => document.querySelectorAll('p').length > 0"): frame = f; break
+                        except Exception: pass
+                if frame: break
+                await pg.wait_for_timeout(100)
+            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="topic"]'); await pg.wait_for_timeout(500)
+            results['topic_add_notice'] = (await pg.text_content('#notice')) if await pg.is_visible('#notice') else ''
+            ti0 = (await pg.evaluate('window.__db.counts()'))['topic_items']
+            await pg.click('.side .item.topic'); await pg.wait_for_timeout(500)
+            await pg.click('#topicAddCurrent'); await pg.wait_for_timeout(500)
+            results['topic_material_added'] = (await pg.evaluate('window.__db.counts()'))['topic_items'] == ti0 + 1
+            await pg.fill('#topicAsk', '几份材料对「正常」的理解有什么分歧？'); await pg.click('#topicAskBtn')
+            for _ in range(200):
+                if '模拟回答' in ((await pg.text_content('[data-topic-run] .txt')) or ''): break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(600)
+            results['topic_answer_has_source'] = '[来源：' in ((await pg.text_content('[data-topic-run] .txt')) or '')
+            results['topic_qa_saved'] = (await pg.evaluate('window.__db.counts()'))['qa'] >= 2
+            await pg.click('[data-sample="sample.epub"]'); await pg.wait_for_timeout(2000)
+            for f in pg.frames:
+                if f != pg.main_frame:
+                    try:
+                        if await f.evaluate("() => document.querySelectorAll('p').length > 0"): frame = f; break
+                    except Exception: pass
+            await frame.evaluate(SELECT_JS, [6, 46]); await pg.wait_for_timeout(300)
+            await pg.click('.selmenu button[data-act="graph"]')
+            for _ in range(200):
+                if await pg.is_visible('#graphDone'): break
+                await pg.wait_for_timeout(100)
+            ti1 = (await pg.evaluate('window.__db.counts()'))['topic_items']
+            await pg.click('#opTopic'); await pg.wait_for_timeout(800)
+            results['topic_graph_added'] = (await pg.evaluate('window.__db.counts()'))['topic_items'] - ti1
             results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:

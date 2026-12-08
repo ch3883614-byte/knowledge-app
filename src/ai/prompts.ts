@@ -54,6 +54,15 @@ export function translationTargetFor(text: string, pref: TranslatePref = 'auto')
   return script === 'zh' ? { target: '英文', source } : { target: '中文', source }
 }
 
+/** 议题页：跨材料提问。上下文是议题中积累的摘句 / 笔记 / 概念 / 问答，每块带来源 */
+export interface ContextBlock { kind: string; source: string; text: string }
+export function topicAskPrompt(question: string, blocks: ContextBlock[]): ChatMessage[] {
+  const ctx = blocks.map((b, i) => `[${i + 1}]（${b.kind} · 来源：${b.source}）\n${b.text.slice(0, 600)}`).join('\n\n')
+  const total = Math.min(ctx.length, 7000)
+  return [{ role: 'system', content: '你是一位帮助读者把多份材料放在一起思考的助手，用中文回答。只能依据下面给出的材料作答；每个要点末尾用 [来源：书名或材料名] 标注依据，综合多处时列出多个来源；若某处是你自己的延伸而非材料所示，必须标注 [AI 延伸]。材料之间若存在分歧，请明确指出分歧所在。' },
+    { role: 'user', content: `以下是我在议题「材料」下积累的内容：\n\n${ctx.slice(0, total)}\n\n请回答：${question}` }]
+}
+
 export function extractPrompt(input: PromptInput): ChatMessage[] {
   return [{ role: 'system', content: '你是概念抽取器。只输出 JSON，不要任何解释。' },
     { role: 'user', content: `只输出 JSON。下面这段文字最核心的概念是什么？center 填这个核心概念的中文名（不超过 8 个字，不要照抄原文）。然后围绕它抽取理论上能牵涉的相关概念，字段：center（字符串）、concepts（数组，每项含 name 中文、year、relation（共通/组成/承接/依赖/对立/类比/例证/相关）、strength 1-5、origin）。关联包括近义概念、逻辑相关概念、同领域常一起使用的词、提出者与代表人物；一律使用中文，不要外文；数量由逻辑上能牵涉多少而定，5 到 30 个。\n\n「${input.selectedText}」` }]

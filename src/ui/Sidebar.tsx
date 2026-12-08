@@ -8,6 +8,10 @@ interface Props {
   onOpenFile: (file: File) => void
   onOpenSource: (id: string) => void
   onPickFile: () => void
+  topics: Array<{ id: string; name: string }>
+  currentTopicId: string | null
+  onOpenTopic: (id: string) => void
+  onCreateTopic: (name: string) => void
 }
 
 const SAMPLES = [
@@ -18,9 +22,17 @@ const SAMPLES = [
   { name: 'sample_multi.pdf', label: '多页示例 PDF（翻页验证）', type: 'pdf' as const },
 ]
 
-export default function Sidebar({ sources, currentId, onOpenSample, onOpenFile, onOpenSource, onPickFile }: Props) {
+export default function Sidebar({ sources, currentId, onOpenSample, onOpenFile, onOpenSource, onPickFile, topics, currentTopicId, onOpenTopic, onCreateTopic }: Props) {
   return (
     <aside className="side">
+      <h4>议题</h4>
+      {topics.length === 0 && <div className="muted">还没有议题。在下面输入一个名字开始。</div>}
+      {topics.map(t => (
+        <div key={t.id} className={'item topic' + (t.id === currentTopicId ? ' on' : '')} data-topic={t.id} onClick={() => onOpenTopic(t.id)} title="点击打开议题页">
+          <span>{t.name}</span>
+        </div>
+      ))}
+      <input id="newTopic" className="newTopic" placeholder="新建议题…（回车）" onKeyDown={e => { if (e.key === 'Enter' && (e.target as HTMLInputElement).value.trim()) { onCreateTopic((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).value = '' } }} />
       <h4>示例文件</h4>
       {SAMPLES.map(s => (
         <div key={s.name} className="item" data-sample={s.name} onClick={() => onOpenSample(s.name, s.label, s.type)}>{s.label}</div>

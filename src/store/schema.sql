@@ -70,3 +70,17 @@ CREATE TABLE IF NOT EXISTS concepts (
   created_at TEXT NOT NULL,
   UNIQUE(name, center_name)
 );
+CREATE TABLE IF NOT EXISTS topics (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS topic_items (
+  id TEXT PRIMARY KEY,
+  topic_id TEXT NOT NULL REFERENCES topics(id),
+  kind TEXT NOT NULL,           -- source | favorite | annotation | qa | concept
+  ref_id TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  UNIQUE(topic_id, kind, ref_id)
+);

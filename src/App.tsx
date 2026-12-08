@@ -6,14 +6,17 @@ import AiPanel from './ui/AiPanel'
 import Sidebar from './ui/Sidebar'
 import ReaderToolbar from './ui/ReaderToolbar'
 import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, deleteAnnotationRow, listSources, loadDbFromDisk,
-  listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph } from './store/db'
+  listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph,
+  listTopics, addTopic, updateTopic, deleteTopic, addToTopic, removeTopicItem, describeTopicItems, linkConceptSetToTopic, type Topic, type TopicItemInfo } from './store/db'
+import TopicPage from './ui/TopicPage'
 import { pickBookFile, readFileByPath } from './store/files'
+import { saveConceptSet } from './store/db'
 import type { AnnotationRecord, FavoriteRecord, LocationInfo, ReaderApi, SelectionInfo, Source, SourceType } from './types'
 import type { ConceptGraph } from './ai/validate'
 import './styles.css'
 
 interface Opened { file: File; source: Source }
-type Action = 'ask' | 'summary' | 'translate' | 'graph' | 'highlight' | 'underline' | 'note' | 'favorite'
+type Action = 'ask' | 'summary' | 'translate' | 'graph' | 'highlight' | 'underline' | 'note' | 'favorite' | 'topic'
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
 /** 可拖动的分割线：side='left' 调书架宽度，'right' 调 AI 面板宽度 */
@@ -37,6 +40,11 @@ export default function App() {
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([])
   const [favorites, setFavorites] = useState<FavoriteRecord[]>([])
   const [initialGraph, setInitialGraph] = useState<ConceptGraph | null>(null)
+  const [topics, setTopics] = useState<Topic[]>([])
+  const [currentTopicId, setCurrentTopicId] = useState<string | null>(localStorage.getItem('ks.topic') || null)
+  const [viewTopicId, setViewTopicId] = useState<string | null>(null) // 非空时主区域显示议题页
+  const [topicItems, setTopicItems] = useState<TopicItemInfo[]>([])
+  const [notice, setNotice] = useState('')
   const [activeAnno, setActiveAnno] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState<SelectionInfo | null>(null)
   const [fontSize, setFontSize] = useState(17)
@@ -56,6 +64,13 @@ export default function App() {
   const saveLocTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const refresh = async () => setDbCounts(await counts())
+  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 2600); return () => clearTimeout(t) }, [notice])
+  const reloadTopicItems = async (id: string | null) => setTopicItems(id ? await describeTopicItems(id) : [])
+  useEffect(() => { localStorage.setItem('ks.topic', currentTopicId ?? ''); if (viewTopicId) reloadTopicItems(viewTopicId) }, [currentTopicId, viewTopicId, dbCounts]) // eslint-disable-line react-hooks/exhaustive-deps
+  const chooseTopic = (id: string) => { setCurrentTopicId(id); setViewTopicId(id) }
+  const createTopic = async (name: string) => { const t = await addTopic(name.trim()); setTopics(x => [...x, t]); chooseTopic(t.id); refresh() }
+  const addCurrentSourceToTopic = async () => { if (!currentTopicId || !opened) return; await addToTopic(currentTopicId, 'source', opened.source.id); refresh(); setNotice('已把当前的书加入议题') }
+  const addToCurrentTopic = async (kind: string, refId: string, label = '已加入议题') => { if (!currentTopicId) { setNotice('请先在顶部选择或新建一个议题'); return false } const ok = await addToTopic(currentTopicId, kind, refId); refresh(); setNotice(ok ? label : '这条内容已经在议题里了'); return ok }
   const reloadFavorites = async () => setFavorites(await listFavorites())
 
   useEffect(() => {
@@ -65,6 +80,7 @@ export default function App() {
       setSources(await listSources())
       window.__db = { counts, listQA, annotations: async () => (await getDb()).exec('SELECT COUNT(*) FROM annotations')[0]?.values[0]?.[0] ?? 0 } as any
       await reloadFavorites()
+      setTopics(await listTopics())
       refresh()
     })()
     const close = (e: PointerEvent) => {
@@ -90,6 +106,7 @@ export default function App() {
     let src = existing ?? null
     if (!src) src = await addSource({ type, title, language, file_path: path })
     filesById.current.set(src.id, file)
+    setViewTopicId(null) // 打开书时回到阅读视图
     if (!locById.current.has(src.id)) { const saved = await getSourceLocation(src.id); if (saved) locById.current.set(src.id, saved) }
     if (!existing) setSources(s => [...s, src!])
     setOpened({ file, source: src })
@@ -163,6 +180,12 @@ export default function App() {
       await addFavorite(opened.source.id, s.anchor.value, s.text)
       await reloadFavorites(); refresh(); return
     }
+    if (action === 'topic') {
+      if (!currentTopicId) { setNotice('请先在顶部选择或新建一个议题'); return }
+      if (!isEpubAnchor(s)) { setNotice('PDF 暂不支持加入议题（需要 EPUB 的定位锚点）'); return }
+      const fid = await addFavorite(opened.source.id, s.anchor.value, s.text)
+      await reloadFavorites(); await addToCurrentTopic('favorite', fid, '已作为摘句加入议题'); return
+    }
     if (action === 'note') { setNoteDraft(s); setPending({ action: 'notes', nonce: Date.now() }); return }
     setPending({ action, nonce: Date.now() })
   }
@@ -212,17 +235,34 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand">个人知识系统</span>
-        <span className="tag">v0.5 预览版</span>
+        <span className="tag">v0.6 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
+        <label className="topicSel" title="当前议题：加入议题的内容都会归到这里">议题
+          <select id="topicSelect" value={currentTopicId ?? ''} onChange={e => chooseTopic(e.target.value)}>
+            <option value="">（未选择）</option>
+            {topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+        {notice && <span className="notice" id="notice">{notice}</span>}
         <nav className="stats">
-          {Object.entries(dbCounts).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库' } as Record<string, string>)[k] ?? k} {v}</span>)}
+          {Object.entries(dbCounts).map(([k, v]) => <span key={k}>{({ sources: '来源', anchors: '锚点', qa: '问答', extractions: '抽取', ai_ops: 'AI 调用', annotations: '标注', favorites: '收藏', concepts: '概念库', topics: '议题', topic_items: '议题条目' } as Record<string, string>)[k] ?? k} {v}</span>)}
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
-        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSample={onSample} onOpenFile={f => openFile(f, f.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf', f.name, 'zh')} onOpenSource={openSourceById} onPickFile={onPickFile} />}
+        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSample={onSample} onOpenFile={f => openFile(f, f.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf', f.name, 'zh')} onOpenSource={openSourceById} onPickFile={onPickFile} topics={topics} currentTopicId={currentTopicId} onOpenTopic={id => { setCurrentTopicId(id); setViewTopicId(id) }} onCreateTopic={createTopic} />}
         {sideOpen && <Splitter side="left" onResize={x => setSideW(clamp(x, 150, 420))} />}
         <main className="reader" id="reader">
+          {viewTopicId && topics.find(t => t.id === viewTopicId) ? (
+            <TopicPage topic={topics.find(t => t.id === viewTopicId)!} items={topicItems} currentSourceId={opened?.source.id ?? null} currentSourceTitle={opened?.source.title ?? null}
+              onRename={async (n, note) => { await updateTopic(viewTopicId, n, note); setTopics(await listTopics()) }}
+              onDelete={async () => { await deleteTopic(viewTopicId); const rest = await listTopics(); setTopics(rest); setViewTopicId(null); if (currentTopicId === viewTopicId) setCurrentTopicId(rest[0]?.id ?? null); refresh() }}
+              onRemoveItem={async id => { await removeTopicItem(id); refresh() }}
+              onAddCurrentSource={addCurrentSourceToTopic}
+              onOpenSource={async id => { setViewTopicId(null); await openSourceById(id) }}
+              onChanged={() => refresh()} />
+          ) : (<>
+          <button className="tiny backToRead" onClick={() => setViewTopicId(null)} style={{ display: viewTopicId ? '' : 'none' }}>← 返回阅读</button>
           {!opened && <div className="empty">从左侧打开一个示例文件，或导入你自己的 EPUB / PDF。选中正文后，菜单里可以 提问、摘要、翻译、概念抽取，也可以 高亮、下划线、记笔记、收藏。</div>}
           {opened && <ReaderToolbar api={readerApi} isPdf={!!isPdf} fontSize={fontSize} pdfScale={pdfScale} flow={flow} loc={loc}
             onFont={d => { const f = fontSize + d; setFontSize(f); apiRef.current?.setFontSize(f) }}
@@ -235,12 +275,14 @@ export default function App() {
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             onPageChange={(cur, total) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); updateSourceLocation(src.id, `page:${cur}`) } }}
             onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
+          </>)}
         </main>
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}
         {panelOpen && <AiPanel source={opened?.source ?? null} sel={sel} pending={pending} annotations={annotations} activeAnnotationId={activeAnno} noteDraft={noteDraft} favorites={favorites}
           onSaveNote={onSaveNote} onUpdateNote={async (id, text) => { await updateAnnotationNote(id, text); setAnnotations(a => a.map(x => x.id === id ? { ...x, note: text } : x)) }}
           onDeleteAnnotation={onDeleteAnnotation} onGoToAnnotation={onGoToAnnotation} onDeleteFavorite={onDeleteFavorite} onGoToFavorite={onGoToFavorite}
-          initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)} />}
+          initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)}
+          currentTopicId={currentTopicId} onAddToTopic={addToCurrentTopic} onGraphToTopic={async g => { if (!currentTopicId) { setNotice('请先在顶部选择或新建一个议题'); return } await saveConceptSet(g, opened?.source.id ?? null, null); const n = await linkConceptSetToTopic(g, currentTopicId); refresh(); setNotice(`已把 ${n} 个概念加入议题`) }} />}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
     </div>
