@@ -326,7 +326,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
         for (const s of spans) { const len = (s.textContent || '').length; if (pos < end && pos + len > start) hit.push(s); pos += len }
         const target = hit[0] ?? hostRef.current!.querySelector(`.pdfPage[data-page="${page}"]`) as HTMLElement | null
         target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-        hit.forEach(s => s.classList.add('ks-flash')); setTimeout(() => hit.forEach(s => s.classList.remove('ks-flash')), 1600)
+        hit.forEach(s => s.classList.add('ks-flash')); setTimeout(() => hit.forEach(s => s.classList.remove('ks-flash')), 800)
       },
       retranslate: () => trRef.current.need?.([p], true) })
   }

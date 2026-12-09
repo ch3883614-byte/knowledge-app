@@ -360,8 +360,8 @@ export default function App() {
   return (
     <div className="app-root">
       <header className="topbar">
-        <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.12.4 预览版</span>
+        <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}><img className="brandIcon" src="/app-icon.png" alt="" />个人知识系统</span>
+        <span className="tag">v0.12.5 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}

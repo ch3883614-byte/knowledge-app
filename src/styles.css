@@ -252,7 +252,8 @@ foliate-view{display:block;height:100%}
 .app.noPanel{grid-template-columns:var(--side-w,220px) 6px 1fr}
 .app.noSide.noPanel{grid-template-columns:1fr}
 /* 左侧抽屉（点左上角品牌打开） */
-.brand{cursor:pointer;border-radius:6px;padding:2px 8px;margin-left:-8px}
+.brand{cursor:pointer;border-radius:6px;padding:2px 8px;margin-left:-8px;display:inline-flex;align-items:center;gap:8px}
+.brandIcon{width:20px;height:20px;border-radius:5px;display:block}
 .brand:hover{background:#2A3442}
 .drawerMask{position:fixed;inset:46px 0 0 0;background:rgba(0,0,0,.18);z-index:50}
 .drawer{position:fixed;top:46px;left:0;bottom:0;width:400px;max-width:92vw;background:#fff;z-index:51;display:flex;flex-direction:column;box-shadow:6px 0 24px rgba(0,0,0,.14);animation:slideIn .18s ease-out}
