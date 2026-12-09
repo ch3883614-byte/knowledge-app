@@ -218,7 +218,7 @@ async def main():
             results['pdf_align_ok'] = abs(align['left'] - 84) < 6 and abs(align['top'] - 71) < 12 and abs(align['font'] - 11 * 1.4) < 2
             # PDF 缩放
             await pg.click('#fontPlus'); await pg.wait_for_timeout(800)
-            results['pdf_zoom_label'] = await pg.text_content('#fontSizeLabel')
+            results['pdf_zoom_label'] = (await pg.input_value('#fontInput')) + '%'
             results['pdf_page_width_grew'] = (await pg.evaluate("document.querySelector('.pdfPage').getBoundingClientRect().width")) > w0 + 50
             await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const last=spans[Math.min(6,spans.length-1)]; const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(last.firstChild, Math.max(1,(last.firstChild.textContent||'').length-1)); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")
             await pg.wait_for_timeout(300)
@@ -259,6 +259,15 @@ async def main():
             results['pdf_tr_done'] = n_tr
             results['pdf_tr_first_src'] = (await pg.eval_on_selector('#pdfTr .ptr', 'e=>e.title')) or ''
             results['pdf_tr_layout'] = await pg.evaluate("(()=>{const a=document.querySelector('.pdf-host').getBoundingClientRect(), b=document.querySelector('#pdfTr').getBoundingClientRect(); return b.left >= a.right - 2 && Math.abs(b.top - a.top) < 4})()")
+            await pg.click('#trToggle'); await pg.wait_for_timeout(300)
+            await pg.click('#trToggle'); await pg.wait_for_timeout(600)  # 重新打开：验证自动缩放与分隔线
+            # 打开对照翻译后 PDF 自动缩放到左栏宽度（页宽 ≤ 原文栏宽）
+            results['pdf_tr_fit'] = await pg.evaluate("(()=>{const h=document.querySelector('.pdf-host').clientWidth, p=document.querySelector('.pdfPage').getBoundingClientRect().width; return p > 0 && p <= h - 8})()")
+            # 分隔线可拖动：译文栏宽度变化
+            sb = await (await pg.query_selector('#pdfTrSplit')).bounding_box(); pb = await (await pg.query_selector('#pdfTr')).bounding_box()
+            await pg.mouse.move(sb['x'] + 3, sb['y'] + 200); await pg.mouse.down(); await pg.mouse.move(sb['x'] - 120, sb['y'] + 200, steps=5); await pg.mouse.up(); await pg.wait_for_timeout(300)
+            pa = await (await pg.query_selector('#pdfTr')).bounding_box()
+            results['pdf_tr_split_drag'] = abs(pa['width'] - pb['width']) > 50
             await pg.click('#trToggle'); await pg.wait_for_timeout(300)
             results['pdf_tr_closed'] = not (await pg.is_visible('#pdfTr'))
             # 日文 PDF：选中 → 提问（翻译已改为正文「对照翻译」开关，仅 EPUB）

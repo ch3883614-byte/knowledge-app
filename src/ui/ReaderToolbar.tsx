@@ -9,6 +9,8 @@ interface Props {
   flow: 'scrolled' | 'paginated'
   loc: LocationInfo | null
   onFont: (delta: number) => void
+  onFontSet?: (px: number) => void // 直接输入字号
+  onPdfScaleSet?: (scale: number) => void // 直接输入缩放（1 = 100%）
   onPdfScale: (factor: number) => void
   onFlow: (f: 'scrolled' | 'paginated') => void
   trOn?: boolean
@@ -18,8 +20,14 @@ interface Props {
   onTrTarget?: (v: string) => void
 }
 
-export default function ReaderToolbar({ api, isPdf, fontSize, pdfScale, flow, loc, onFont, onPdfScale, onFlow, trOn, trTarget, trStatus, onTrToggle, onTrTarget }: Props) {
+export default function ReaderToolbar({ api, isPdf, fontSize, pdfScale, flow, loc, onFont, onFontSet, onPdfScaleSet, onPdfScale, onFlow, trOn, trTarget, trStatus, onTrToggle, onTrTarget }: Props) {
   const toc = api?.toc ?? []
+  // 字号 / 百分比可直接输入：回车或点别处生效
+  const shown = isPdf ? String(Math.round(pdfScale * 100)) : String(fontSize)
+  const apply = (raw: string) => {
+    const v = parseInt(raw, 10); if (!Number.isFinite(v)) return
+    if (isPdf) onPdfScaleSet?.(Math.max(0.5, Math.min(5, v / 100))); else onFontSet?.(Math.max(12, Math.min(32, v)))
+  }
   return (
     <div className="rtoolbar" id="rtoolbar">
       {!isPdf && (
@@ -29,7 +37,10 @@ export default function ReaderToolbar({ api, isPdf, fontSize, pdfScale, flow, lo
         </select>
       )}
       <button id="fontMinus" className="tb" title="缩小字号" onClick={() => isPdf ? onPdfScale(1 / 1.15) : onFont(-1)}>A−</button>
-      <span className="fsize" id="fontSizeLabel">{isPdf ? Math.round(pdfScale * 100) + '%' : fontSize + 'px'}</span>
+      <input id="fontInput" className="fsize" key={(isPdf ? 'p' : 'e') + shown} defaultValue={shown} inputMode="numeric"
+        title={isPdf ? '输入缩放百分比，回车生效' : '输入字号（像素），回车生效'}
+        onKeyDown={e => { if (e.key === 'Enter') { apply((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).blur() } if (e.key === 'Escape') (e.target as HTMLInputElement).blur() }}
+        onBlur={e => apply(e.target.value)} />
       <button id="fontPlus" className="tb" title="放大字号" onClick={() => isPdf ? onPdfScale(1.15) : onFont(1)}>A＋</button>
       {!isPdf && (
         <button id="flowToggle" className="tb" onClick={() => onFlow(flow === 'scrolled' ? 'paginated' : 'scrolled')} title="切换滚动 / 翻页">{flow === 'scrolled' ? '滚动' : '翻页'}</button>

@@ -329,6 +329,7 @@ export default function App() {
   const onGoToAnnotation = (a: AnnotationRecord) => {
     setActiveAnno(a.id)
     if (a.cfi.startsWith('epubcfi')) apiRef.current?.goTo(a.cfi)
+    else if (a.cfi.startsWith('pdf:page:')) { const n = Number(a.cfi.split(':')[2]); if (n) apiRef.current?.goToPage?.(n) }
     setSel({ text: a.text_excerpt, anchor: { anchor_type: 'cfi', value: a.cfi }, menuX: 0, menuY: 0 })
   }
 
@@ -356,7 +357,7 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}>个人知识系统</span>
-        <span className="tag">v0.12.2 预览版</span>
+        <span className="tag">v0.12.3 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
@@ -388,10 +389,12 @@ export default function App() {
           {!opened && <div className="empty">从左侧打开一个示例文件，或导入你自己的 EPUB / PDF。选中正文后，菜单里可以 提问、摘要、翻译、概念抽取，也可以 高亮、下划线、记笔记、收藏。</div>}
           {opened && <ReaderToolbar api={readerApi} isPdf={!!isPdf} fontSize={fontSize} pdfScale={pdfScale} flow={flow} loc={loc}
             onFont={d => { const f = fontSize + d; setFontSize(f); apiRef.current?.setFontSize(f) }}
+            onFontSet={f => { setFontSize(f); apiRef.current?.setFontSize(f) }}
+            onPdfScaleSet={setPdfScale}
             onPdfScale={f => setPdfScale(s => clamp(s * f, 0.6, 3))}
             onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }}
             trOn={trOn} trTarget={trTarget} trStatus={trOn ? `已译 ${trDoneCount} 段` : ''}
-            onTrToggle={() => setTrOn(v => { localStorage.setItem('ks.tr.on', v ? '0' : '1'); return !v })}
+            onTrToggle={() => setTrOn(v => { const nv = !v; localStorage.setItem('ks.tr.on', nv ? '1' : '0'); if (nv && isPdf) setTimeout(() => { const s = apiRef.current?.fitWidth?.(); if (s) setPdfScale(s) }, 80); return nv })}
             onTrTarget={v => { setTrTarget(v); localStorage.setItem('ks.translate.target', v) }} />}
           {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi} theme={THEMES.find(t => t.id === settings.theme) ?? THEMES[0]}
             onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
@@ -401,7 +404,7 @@ export default function App() {
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation}
             onPageChange={(cur, total) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); updateSourceLocation(src.id, `page:${cur}`) } }}
-            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
+            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage, fitWidth: api.fitWidth } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
           </>)}
         </main>
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}

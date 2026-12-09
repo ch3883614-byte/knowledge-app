@@ -81,6 +81,8 @@ export interface ReaderApi {
   lastCfi: () => string
   setPdfScale?: (s: number) => void
   setTheme?: (t: { bg: string; fg?: string }) => void
+  goToPage?: (n: number) => void
+  fitWidth?: () => number // PDF：返回让页面填满原文栏宽度的缩放值
 }
 
 export interface LocationInfo { cfi: string; fraction: number; label: string; total?: number }

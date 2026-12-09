@@ -18,7 +18,7 @@ interface Props {
   initialPage?: number
   onSelect: (sel: SelectionInfo) => void
   onPageChange?: (current: number, total: number) => void
-  onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void; goToPage: (n: number) => void }) => void
+  onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void; goToPage: (n: number) => void; fitWidth?: () => number }) => void
   maxPages?: number
   translation?: { on: boolean; target: string } // 对照翻译开关（PDF：左原文右译文）
   translations?: Record<string, string>
@@ -32,9 +32,11 @@ const hashText = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i+
 type TItem = { str: string; x: number; y: number; a: number; b: number; w: number; h: number }
 /** 把一页的文字块按行 / 列聚合成段落（横排：按 y 聚行、行距或短行分段；竖排：按 x 聚列、右到左、短列分段） */
 export function itemsToParas(items: Array<{ str: string; transform: number[]; width?: number; height?: number }>, href: string): PdfPara[] {
-  const its: TItem[] = items.filter(it => (it.str || '').trim()).map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], a: it.transform[0], b: it.transform[1], w: it.width || 0, h: it.height || Math.abs(it.transform[3]) || 10 }))
+  // 空格等空白块也保留：它们决定行宽（两端对齐的文本里空格是独立块，丢掉会把每行都判成"短行"）
+  const raw: TItem[] = items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], a: it.transform[0], b: it.transform[1], w: it.width || 0, h: it.height || Math.abs(it.transform[3]) || 10 }))
+  const its = raw.filter(it => it.str.trim())
   if (!its.length) return []
-  const rotated = its.some(it => Math.abs(it.b) > Math.abs(it.a)) // 字形旋转 90° 的竖排
+  const rotated = raw.some(it => Math.abs(it.b) > Math.abs(it.a)) // 字形旋转 90° 的竖排
   const cjkRatio = its.filter(i => isCJK(i.str.trim()[0] || '')).length / its.length
   const nx = new Set(its.map(i => Math.round(i.x))).size, ny = new Set(its.map(i => Math.round(i.y))).size
   // 竖排判定：字形旋转，或（大量单字 CJK、列数明显少于行数）
@@ -42,22 +44,32 @@ export function itemsToParas(items: Array<{ str: string; transform: number[]; wi
   const groups = new Map<number, TItem[]>()
   const unit = (vertical ? median(its.map(i => Math.abs(i.b) || i.h)) : median(its.map(i => i.h))) || 10
   for (const it of its) { const k = Math.round((vertical ? it.x : it.y) / (unit * 0.6)); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(it) }
-  const lines = [...groups.values()]
+  // 行宽需要把同一行的空白块也算进来
+  const gaps = new Map<number, TItem[]>()
+  if (!vertical) for (const it of raw) { if (it.str.trim()) continue; const k = Math.round(it.y / (unit * 0.6)); if (!gaps.has(k)) gaps.set(k, []); gaps.get(k)!.push(it) }
+  const lines = [...groups.entries()].map(([k, l]) => [...l, ...(gaps.get(k) ?? [])]).sort((p, q) => q[0].y - p[0].y)
   const texts: string[] = []
   if (!vertical) {
-    lines.sort((p, q) => q[0].y - p[0].y)
     for (const l of lines) l.sort((p, q) => p.x - q.x)
-    const lineWidth = (l: TItem[]) => Math.max(...l.map(i => i.x + i.w)) - Math.min(...l.map(i => i.x))
-    const maxW = Math.max(...lines.map(lineWidth)) || 1
-    let cur = '', prevY = NaN, prevW = 0
+    const left = (l: TItem[]) => Math.min(...l.map(i => i.x)), right = (l: TItem[]) => Math.max(...l.map(i => i.x + i.w))
+    const rights = lines.map(right).sort((p, q) => p - q)
+    const maxRight = rights[Math.floor(rights.length * 0.9)] ?? 1 // 九成位：避免页眉 / 页脚干扰
+    const lefts = lines.map(left).sort((p, q) => p - q)
+    const minX = lefts[Math.floor(lefts.length * 0.1)] ?? 0
+    const widths = lines.map(l => right(l) - left(l)).filter(w => w > 0).sort((p, q) => p - q)
+    const fullW = widths[Math.floor(widths.length * 0.6)] || 1
+    let cur = '', prevY = NaN, prevRight = 0
     for (const l of lines) {
       let lineText = ''
       for (const i of l) { const t = i.str.trim(); if (!t) continue; lineText = lineText ? lineText + joinTok(lineText, t) + t : t }
-      const y = l[0].y, w = lineWidth(l)
+      if (!lineText) continue
+      const y = l[0].y, r = right(l), x0 = left(l)
       const gap = Number.isNaN(prevY) ? 0 : prevY - y
-      if (cur && (gap > unit * 1.7 || prevW < maxW * 0.72)) { texts.push(cur); cur = '' }
+      const shortPrev = prevRight < maxRight - fullW * 0.35 // 上一行明显短：段尾
+      const indentedNext = x0 > minX + unit * 0.8 && prevRight < maxRight - fullW * 0.12 // 本行缩进且上一行略短：新段
+      if (cur && (gap > unit * 1.6 || shortPrev || indentedNext)) { texts.push(cur); cur = '' }
       cur = cur ? cur + joinTok(cur, lineText) + lineText : lineText
-      prevY = y; prevW = w
+      prevY = y; prevRight = r
     }
     if (cur) texts.push(cur)
   } else {
@@ -99,6 +111,10 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
   trRef.current = { on: !!translation?.on, cache: translations ?? {}, need: onNeedTranslation }
   const parasRef = useRef(paras); parasRef.current = paras
   const [trTick, setTrTick] = useState(0) // PDF 加载完成后若开关已开，补一次提取
+  const [trW, setTrW] = useState(() => Number(localStorage.getItem('ks.pdfTrW')) || 44) // 译文栏宽度（%）
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const page1WRef = useRef(0) // 第 1 页在 scale=1 时的宽度
+  const [dragging, setDragging] = useState(false)
   // 当前页（及下一页）的段落提取与按需翻译
   useEffect(() => {
     if (!translation?.on) return
@@ -204,9 +220,16 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       }
       const dpr = window.devicePixelRatio || 1
       const n = Math.min(pdf.numPages, maxPages)
+      // 让页面宽度正好填满左侧原文栏（打开对照翻译时由 App 调用）
+      const fitWidth = () => {
+        if (!page1WRef.current || !hostRef.current) return 0
+        const s = (hostRef.current.clientWidth - 48) / page1WRef.current
+        return Math.round(Math.max(0.4, Math.min(4, s)) * 100) / 100
+      }
       for (let i = 1; i <= n && !cancelled; i++) {
         const page = await pdf.getPage(i)
         const viewport = page.getViewport({ scale })
+        if (i === 1) page1WRef.current = viewport.width / scale
         const pageEl = document.createElement('div')
         pageEl.className = 'pdfPage'
         pageEl.dataset.page = String(i)
@@ -236,7 +259,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       totalRef.current = n
       if (initialPage > 1) { const el = pageEls()[Math.min(n, initialPage) - 1]; if (el) host.scrollTop = Math.max(0, el.offsetTop - 24) }
       cbRef.current.onPageChange?.(currentPage(), n)
-      cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next, goToPage })
+      cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next, goToPage, fitWidth })
       window.__pdfReady = true
       ;(window as any).__itemsToParas = itemsToParas
       if (trRef.current.on) setTrTick(t => t + 1)
@@ -266,12 +289,21 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
   }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const list = paras[pageNo] ?? []
+  const onSplit = (clientX: number) => {
+    const r = wrapRef.current?.getBoundingClientRect(); if (!r) return
+    const pct = Math.round(Math.max(22, Math.min(72, (r.right - clientX) / r.width * 100)))
+    setTrW(pct); localStorage.setItem('ks.pdfTrW', String(pct))
+  }
   return (
-    <div className={'pdfWrap' + (translation?.on ? ' withTr' : '')} id="pdfWrap">
+    <div className={'pdfWrap' + (translation?.on ? ' withTr' : '') + (dragging ? ' dragging' : '')} id="pdfWrap" ref={wrapRef}>
       <div className="reader-host pdf-host" ref={hostRef} />
-      {translation?.on && (
-        <div className="pdfTr" id="pdfTr">
-          <div className="pdfTrHead"><b>第 {pageNo} 页 · 译文</b><span className="muted">{list.length ? `${list.length} 段 · 点击可重译` : '正在提取文字…'}</span></div>
+      {translation?.on && (<>
+        <div className="splitter" id="pdfTrSplit" data-split="right"
+          onPointerDown={e => { (e.target as HTMLElement).setPointerCapture(e.pointerId); setDragging(true) }}
+          onPointerMove={e => { if (dragging) onSplit(e.clientX) }}
+          onPointerUp={() => setDragging(false)} onPointerCancel={() => setDragging(false)} />
+        <div className="pdfTr" id="pdfTr" style={{ width: `${trW}%` }}>
+          <div className="pdfTrHead"><b>第 {pageNo} 页 · 译文</b><span className="muted">{list.length ? `${list.length} 段 · 点击整段可重译` : '正在提取文字…'}</span></div>
           {list.map(p => {
             const dst = trRef.current.cache[p.key]
             return <div key={p.key} className={'ptr ' + (!dst ? 'pending' : dst === '__err__' ? 'err' : '')} data-ptr title={p.text}
@@ -280,7 +312,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
             </div>
           })}
         </div>
-      )}
+      </>)}
     </div>
   )
 }
