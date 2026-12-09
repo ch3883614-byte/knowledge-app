@@ -35,6 +35,7 @@ button{font-family:inherit;cursor:pointer}
 .ptr:hover{color:#111}
 .ptr.pending{color:#9CA3AF;font-style:italic}
 .ptr.err{color:#B45309}
+.trTag{display:inline-block;margin:0 4px 0 6px;padding:0 6px;border-radius:4px;background:#EEF3F9;color:#1E3A5F;font-size:11px;line-height:18px;vertical-align:1px}
 foliate-view{display:block;height:100%}
 .pdf-host{padding:24px 0;background:#E9EBEF;display:block;overflow:auto;text-align:center}
 .pdfPage{position:relative;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.12);flex:none}

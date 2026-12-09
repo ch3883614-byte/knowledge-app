@@ -1,7 +1,7 @@
 // PDF 阅读器：pdf.js 渲染 + 文本层（支持选中）。
 // - 高分屏：画布按 devicePixelRatio 放大并用 transform 缩放，文本层按 viewport 定位，两者对齐
 // - 标注：以「页码 + 字符偏移范围」记录高亮/下划线，重开时按文本层重新套用
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
@@ -289,6 +289,28 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
   }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const list = paras[pageNo] ?? []
+  // 译文视为正文：在右栏选中译文 → 菜单照常弹出；锚点落在该段原文在页面文本层中的位置
+  const onTrUp = (e: MouseEvent) => {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed) return
+    const text = sel.toString().replace(/\s+/g, ' ').trim()
+    if (!text || text.length < 2) return
+    const pane = e.currentTarget as HTMLElement
+    const ptr = (sel.getRangeAt(0).startContainer.parentElement?.closest('.ptr') as HTMLElement | null) ?? pane.querySelector('.ptr:hover')
+    const page = Number(ptr?.dataset.page || pageNo)
+    let start = 0, end = 1
+    try {
+      const spans = [...hostRef.current!.querySelectorAll(`.textLayer[data-page="${page}"] span`)] as HTMLElement[]
+      let full = '', norm = ''; const map: number[] = []
+      for (const s of spans) { const t = s.textContent || ''; full += t; for (let i = 0; i < t.length; i++) { if (!/\s/.test(t[i])) { norm += t[i]; map.push(full.length - t.length + i) } } }
+      const needle = (ptr?.title || text).replace(/\s+/g, '')
+      const k = norm.indexOf(needle.slice(0, 40))
+      if (k >= 0) { start = map[k]; end = map[Math.min(map.length - 1, k + needle.length - 1)] + 1 }
+    } catch { /* 用页级锚点兜底 */ }
+    const rect = sel.getRangeAt(0).getBoundingClientRect()
+    cbRef.current.onSelect({ text, anchor: { anchor_type: 'page', value: `pdf:page:${page}:${start}-${end}` }, menuX: rect.right, menuY: rect.bottom + 8, translated: true })
+  }
+  const onPtrClick = (p: PdfPara) => { if (window.getSelection()?.toString().trim()) return; trRef.current.need?.([p], true) } // 正在选中译文时不重译
   const onSplit = (clientX: number) => {
     const r = wrapRef.current?.getBoundingClientRect(); if (!r) return
     const pct = Math.round(Math.max(22, Math.min(72, (r.right - clientX) / r.width * 100)))
@@ -302,12 +324,12 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
           onPointerDown={e => { (e.target as HTMLElement).setPointerCapture(e.pointerId); setDragging(true) }}
           onPointerMove={e => { if (dragging) onSplit(e.clientX) }}
           onPointerUp={() => setDragging(false)} onPointerCancel={() => setDragging(false)} />
-        <div className="pdfTr" id="pdfTr" style={{ width: `${trW}%` }}>
-          <div className="pdfTrHead"><b>第 {pageNo} 页 · 译文</b><span className="muted">{list.length ? `${list.length} 段 · 点击整段可重译` : '正在提取文字…'}</span></div>
+        <div className="pdfTr" id="pdfTr" style={{ width: `${trW}%` }} onPointerUp={onTrUp}>
+          <div className="pdfTrHead"><b>第 {pageNo} 页 · 译文</b><span className="muted">{list.length ? `${list.length} 段 · 点击整段可重译，选中可提问` : '正在提取文字…'}</span></div>
           {list.map(p => {
             const dst = trRef.current.cache[p.key]
-            return <div key={p.key} className={'ptr ' + (!dst ? 'pending' : dst === '__err__' ? 'err' : '')} data-ptr title={p.text}
-              onClick={() => trRef.current.need?.([p], true)}>
+            return <div key={p.key} className={'ptr ' + (!dst ? 'pending' : dst === '__err__' ? 'err' : '')} data-ptr data-page={p.href.split(':')[2]} title={p.text}
+              onClick={() => onPtrClick(p)}>
               {dst && dst !== '__err__' ? dst : dst === '__err__' ? '翻译失败，点击重试' : '译…'}
             </div>
           })}

@@ -45,6 +45,7 @@ export interface SelectionInfo {
   anchor: { anchor_type: AnchorType; value: string }
   menuX: number
   menuY: number
+  translated?: boolean // 选中的是译文（锚点仍指向原文段落）
 }
 
 export interface AnnotationRecord {

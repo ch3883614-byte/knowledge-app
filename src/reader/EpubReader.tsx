@@ -131,7 +131,9 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     trRef.current.refresh = applyTranslationsAll
     const onTrClick = (e: Event) => {
       const t = e.target as HTMLElement; if (!t.classList?.contains('ks-tr') || !t.title) return
-      const doc = t.ownerDocument; const href = hrefOf((doc as any).__ksIndex ?? 0)
+      const doc = t.ownerDocument
+      if (doc.getSelection()?.toString().trim()) return // 正在选中译文文字：不要重译
+      const href = hrefOf((doc as any).__ksIndex ?? 0)
       trRef.current.need?.([{ href, key: `${href}|${hashText(t.title)}`, text: t.title }], true)
     }
 
@@ -159,9 +161,18 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
           menuX = ir.left + rect.right * sx
           menuY = ir.top + rect.bottom * sy + 8
         }
-        let cfi = ''
-        try { cfi = view.getCFI(index, range) } catch (e) { console.warn('CFI 生成失败', e) }
-        cbRef.current.onSelect({ text, anchor: { anchor_type: 'cfi', value: cfi }, menuX, menuY })
+        let cfi = '', translated = false
+        try {
+          const startEl = (range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer) as HTMLElement | null
+          const trLine = startEl?.closest?.('.ks-tr') as HTMLElement | null
+          if (trLine) { // 译文视为正文：锚点 = 对应的原文段落
+            translated = true
+            const srcEl = trLine.previousElementSibling as HTMLElement | null
+            if (srcEl) { const r = doc.createRange(); r.selectNodeContents(srcEl); cfi = view.getCFI(index, r) }
+          }
+          if (!cfi) cfi = view.getCFI(index, range)
+        } catch (e) { console.warn('CFI 生成失败', e) }
+        cbRef.current.onSelect({ text, anchor: { anchor_type: 'cfi', value: cfi }, menuX, menuY, translated })
       })
       // 滚轮：翻页模式下滚轮翻页；滚动模式滚到底/顶后自动进入下一章/上一章
       doc.addEventListener('wheel', wheelHandler, { passive: false })

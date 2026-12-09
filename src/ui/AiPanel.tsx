@@ -146,7 +146,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
       </div>
       <div className="pbody" ref={bodyRef} id="pbody">
         {tab !== 'notes' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}
-        {tab !== 'notes' && sel && <div className="selbox">当前选中：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
+        {tab !== 'notes' && sel && <div className="selbox">当前选中{sel.translated ? <span className="trTag">译文</span> : null}：「{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}」<span className="anchor">{sel.anchor.anchor_type === 'cfi' ? 'EPUB CFI 锚点' : sel.anchor.value}</span></div>}
         {tab === 'graph' && (
           <GraphPanel graphs={graphs} selected={graphSel} onSelect={setGraphSel}
             onBack={i => { setGraphs(graphs.slice(0, i + 1)); setGraphSel(null) }}

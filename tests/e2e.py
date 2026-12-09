@@ -391,6 +391,15 @@ async def main():
             results['tr_lines_done'] = await fr4.evaluate("document.querySelectorAll('.ks-tr:not(.pending)').length")
             results['tr_done_text'] = ((await fr4.evaluate("document.querySelector('.ks-tr:not(.pending)')?.textContent") or ''))[:12]
             results['tr_status'] = (await pg.text_content('#trStatus')) or ''
+            # 译文视为正文：选中译文文字 → 菜单出现、选区保留、标记为译文；松开时不触发重译
+            TR_SEL_JS = """() => { const el=document.querySelector('.ks-tr:not(.pending)'); const n=el.firstChild; const r=document.createRange(); r.setStart(n,2); r.setEnd(n,Math.min(8,n.length)); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); el.dispatchEvent(new MouseEvent('click',{bubbles:true})); }"""
+            await fr4.evaluate(TR_SEL_JS)
+            await pg.wait_for_timeout(500)
+            results['tr_sel_menu'] = await pg.is_visible('.selmenu')
+            results['tr_sel_kept'] = (await fr4.evaluate("getSelection().toString().length")) > 0
+            results['tr_sel_tag'] = '译文' in ((await pg.text_content('.selbox')) or '')
+            results['tr_sel_not_retranslated'] = (await fr4.evaluate("document.querySelectorAll('.ks-tr.pending').length")) == 0
+            await pg.keyboard.press('Escape'); await fr4.evaluate("getSelection().removeAllRanges()")
             await pg.click('#trToggle'); await pg.wait_for_timeout(300)
             results['tr_lines_after_off'] = await fr4.evaluate("document.querySelectorAll('.ks-tr').length")
             await pg.click('#trToggle'); await pg.wait_for_timeout(400)
