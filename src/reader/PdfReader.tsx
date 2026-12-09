@@ -1,7 +1,7 @@
 // PDF 阅读器：pdf.js 渲染 + 文本层（支持选中）。
 // - 高分屏：画布按 devicePixelRatio 放大并用 transform 缩放，文本层按 viewport 定位，两者对齐
 // - 标注：以「页码 + 字符偏移范围」记录高亮/下划线，重开时按文本层重新套用
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
@@ -20,6 +20,61 @@ interface Props {
   onPageChange?: (current: number, total: number) => void
   onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void; goToPage: (n: number) => void }) => void
   maxPages?: number
+  translation?: { on: boolean; target: string } // 对照翻译开关（PDF：左原文右译文）
+  translations?: Record<string, string>
+  onNeedTranslation?: (items: Array<{ href: string; key: string; text: string }>, force?: boolean) => void
+}
+export interface PdfPara { href: string; key: string; text: string }
+const isCJK = (ch: string) => /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(ch)
+const joinTok = (a: string, b: string) => (!a || !b) ? (a + b) : ((isCJK(a[a.length - 1]) || isCJK(b[0])) ? '' : ' ')
+const median = (xs: number[]) => { if (!xs.length) return 0; const s = [...xs].sort((p, q) => p - q); return s[Math.floor(s.length / 2)] }
+const hashText = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) }
+type TItem = { str: string; x: number; y: number; a: number; b: number; w: number; h: number }
+/** 把一页的文字块按行 / 列聚合成段落（横排：按 y 聚行、行距或短行分段；竖排：按 x 聚列、右到左、短列分段） */
+export function itemsToParas(items: Array<{ str: string; transform: number[]; width?: number; height?: number }>, href: string): PdfPara[] {
+  const its: TItem[] = items.filter(it => (it.str || '').trim()).map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], a: it.transform[0], b: it.transform[1], w: it.width || 0, h: it.height || Math.abs(it.transform[3]) || 10 }))
+  if (!its.length) return []
+  const rotated = its.some(it => Math.abs(it.b) > Math.abs(it.a)) // 字形旋转 90° 的竖排
+  const cjkRatio = its.filter(i => isCJK(i.str.trim()[0] || '')).length / its.length
+  const nx = new Set(its.map(i => Math.round(i.x))).size, ny = new Set(its.map(i => Math.round(i.y))).size
+  // 竖排判定：字形旋转，或（大量单字 CJK、列数明显少于行数）
+  const vertical = rotated || (cjkRatio > 0.5 && nx < ny * 0.6)
+  const groups = new Map<number, TItem[]>()
+  const unit = (vertical ? median(its.map(i => Math.abs(i.b) || i.h)) : median(its.map(i => i.h))) || 10
+  for (const it of its) { const k = Math.round((vertical ? it.x : it.y) / (unit * 0.6)); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(it) }
+  const lines = [...groups.values()]
+  const texts: string[] = []
+  if (!vertical) {
+    lines.sort((p, q) => q[0].y - p[0].y)
+    for (const l of lines) l.sort((p, q) => p.x - q.x)
+    const lineWidth = (l: TItem[]) => Math.max(...l.map(i => i.x + i.w)) - Math.min(...l.map(i => i.x))
+    const maxW = Math.max(...lines.map(lineWidth)) || 1
+    let cur = '', prevY = NaN, prevW = 0
+    for (const l of lines) {
+      let lineText = ''
+      for (const i of l) { const t = i.str.trim(); if (!t) continue; lineText = lineText ? lineText + joinTok(lineText, t) + t : t }
+      const y = l[0].y, w = lineWidth(l)
+      const gap = Number.isNaN(prevY) ? 0 : prevY - y
+      if (cur && (gap > unit * 1.7 || prevW < maxW * 0.72)) { texts.push(cur); cur = '' }
+      cur = cur ? cur + joinTok(cur, lineText) + lineText : lineText
+      prevY = y; prevW = w
+    }
+    if (cur) texts.push(cur)
+  } else {
+    for (const l of lines) l.sort((p, q) => q.y - p.y) // 竖排：列内自上而下（PDF 的 y 向上）
+    lines.sort((p, q) => q[0].x - p[0].x) // 右到左
+    const colLen = (l: TItem[]) => (Math.max(...l.map(i => i.y)) - Math.min(...l.map(i => i.y))) || 1
+    const maxL = Math.max(...lines.map(colLen)) || 1
+    let cur = '', prevLen = 0
+    for (const l of lines) {
+      const colText = l.map(i => i.str.trim()).join('')
+      if (cur && prevLen < maxL * 0.8) { texts.push(cur); cur = '' }
+      cur += colText
+      prevLen = colLen(l)
+    }
+    if (cur) texts.push(cur)
+  }
+  return texts.map(t => t.trim()).filter(t => t.length >= 2).map(t => ({ href, key: `${href}|${hashText(t)}`, text: t }))
 }
 
 export const PDF_HL_CLASS = 'ks-hl', PDF_UL_CLASS = 'ks-ul'
@@ -30,13 +85,37 @@ export function parsePdfAnchor(cfi: string) {
   return m ? { page: Number(m[1]), start: Number(m[2]), end: Number(m[3]) } : null
 }
 
-export default function PdfReader({ file, scale, annotations, initialPage = 1, onSelect, onPageChange, onReady, maxPages = 20 }: Props) {
+export default function PdfReader({ file, scale, annotations, initialPage = 1, onSelect, onPageChange, onReady, maxPages = 20, translation, translations, onNeedTranslation }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const cbRef = useRef({ onSelect, onReady, onPageChange })
   cbRef.current = { onSelect, onReady, onPageChange }
   const annRef = useRef(annotations)
   annRef.current = annotations
   const totalRef = useRef(0)
+  const pdfRef = useRef<any>(null)
+  const [pageNo, setPageNo] = useState(initialPage)
+  const [paras, setParas] = useState<Record<number, PdfPara[]>>({})
+  const trRef = useRef({ on: false, cache: {} as Record<string, string>, need: undefined as undefined | ((items: PdfPara[], force?: boolean) => void) })
+  trRef.current = { on: !!translation?.on, cache: translations ?? {}, need: onNeedTranslation }
+  const parasRef = useRef(paras); parasRef.current = paras
+  const [trTick, setTrTick] = useState(0) // PDF 加载完成后若开关已开，补一次提取
+  // 当前页（及下一页）的段落提取与按需翻译
+  useEffect(() => {
+    if (!translation?.on) return
+    let alive = true
+    const run = async () => {
+      const pdf = pdfRef.current; if (!pdf) return
+      for (const n of [pageNo, pageNo + 1]) {
+        if (n > totalRef.current || parasRef.current[n]) continue
+        try { const page = await pdf.getPage(n); const tc = await page.getTextContent(); const ps = itemsToParas(tc.items, `pdf:page:${n}`); if (alive && ps.length) setParas(prev => ({ ...prev, [n]: ps })) } catch { /* 忽略 */ }
+      }
+      setTimeout(() => { const list = parasRef.current[pageNo] ?? []; const todo = list.filter(p => !trRef.current.cache[p.key]); if (todo.length) trRef.current.need?.(todo) }, 120)
+    }
+    run()
+    return () => { alive = false }
+  }, [translation?.on, pageNo, trTick]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 段落提取完成 / 缓存更新后，补请求当前页仍未译的段落
+  useEffect(() => { if (!translation?.on) return; const list = paras[pageNo] ?? []; const todo = list.filter(p => !trRef.current.cache[p.key]); if (todo.length) trRef.current.need?.(todo) }, [paras, translations]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let cancelled = false
@@ -117,6 +196,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       const buf = await file.arrayBuffer()
       const pdf = await pdfjs.getDocument({ data: buf, cMapUrl: '/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdfjs/standard_fonts/' }).promise
       if (cancelled) return
+      pdfRef.current = pdf
       window.__pdfTextItems = async (pageNo: number) => {
         const page = await pdf.getPage(pageNo)
         const tc = await page.getTextContent()
@@ -141,13 +221,15 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
         host.appendChild(pageEl)
         const ctx = canvas.getContext('2d')!
         await page.render({ canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined } as any).promise
+        if (cancelled) break // 切换文件时中止，避免 pdf.js 在已销毁的文档上建文本层
         const tl = new TextLayerBuilder({ pdfPage: page })
         tl.div.className = 'textLayer'
         tl.div.dataset.page = String(i)
         tl.div.style.setProperty('--scale-factor', String(viewport.scale))
         tl.div.style.setProperty('--total-scale-factor', String(viewport.scale))
         pageEl.appendChild(tl.div)
-        await tl.render({ viewport, images: null } as any)
+        try { await tl.render({ viewport, images: null } as any) } catch { if (!cancelled) console.warn('文本层渲染失败', i) }
+        if (cancelled) break
       }
       if (cancelled) return
       applyAnnotations(annRef.current)
@@ -156,6 +238,8 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       cbRef.current.onPageChange?.(currentPage(), n)
       cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next, goToPage })
       window.__pdfReady = true
+      ;(window as any).__itemsToParas = itemsToParas
+      if (trRef.current.on) setTrTick(t => t + 1)
     })().catch(err => console.error('打开 PDF 失败', err))
 
     const onUp = () => {
@@ -168,7 +252,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       cbRef.current.onSelect({ text, anchor, menuX: rect.right, menuY: rect.bottom + 8 })
     }
     host.addEventListener('pointerup', onUp)
-    const onScroll = () => { cbRef.current.onPageChange?.(currentPage(), totalRef.current) }
+    const onScroll = () => { const c = currentPage(); cbRef.current.onPageChange?.(c, totalRef.current); setPageNo(c) }
     host.addEventListener('scroll', onScroll)
     // 键盘翻页：方向键上下 / PageUp / PageDown / 空格
     const onKey = (e: KeyboardEvent) => {
@@ -181,5 +265,22 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
     return () => { cancelled = true; host.removeEventListener('pointerup', onUp); host.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); window.__pdfTextItems = undefined; window.__pdfReady = false }
   }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div className="reader-host pdf-host" ref={hostRef} />
+  const list = paras[pageNo] ?? []
+  return (
+    <div className={'pdfWrap' + (translation?.on ? ' withTr' : '')} id="pdfWrap">
+      <div className="reader-host pdf-host" ref={hostRef} />
+      {translation?.on && (
+        <div className="pdfTr" id="pdfTr">
+          <div className="pdfTrHead"><b>第 {pageNo} 页 · 译文</b><span className="muted">{list.length ? `${list.length} 段 · 点击可重译` : '正在提取文字…'}</span></div>
+          {list.map(p => {
+            const dst = trRef.current.cache[p.key]
+            return <div key={p.key} className={'ptr ' + (!dst ? 'pending' : dst === '__err__' ? 'err' : '')} data-ptr title={p.text}
+              onClick={() => trRef.current.need?.([p], true)}>
+              {dst && dst !== '__err__' ? dst : dst === '__err__' ? '翻译失败，点击重试' : '译…'}
+            </div>
+          })}
+        </div>
+      )}
+    </div>
+  )
 }

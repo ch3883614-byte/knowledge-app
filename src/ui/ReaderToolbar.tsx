@@ -34,9 +34,9 @@ export default function ReaderToolbar({ api, isPdf, fontSize, pdfScale, flow, lo
       {!isPdf && (
         <button id="flowToggle" className="tb" onClick={() => onFlow(flow === 'scrolled' ? 'paginated' : 'scrolled')} title="切换滚动 / 翻页">{flow === 'scrolled' ? '滚动' : '翻页'}</button>
       )}
-      {!isPdf && onTrToggle && (
+      {onTrToggle && (
         <span className="trGroup" id="trGroup">
-          <button id="trToggle" className={'tb tr ' + (trOn ? 'on' : '')} title="在每段原文下方显示译文，随滚动按需生成" onClick={onTrToggle}>对照翻译{trOn ? ' ●' : ''}</button>
+          <button id="trToggle" className={'tb tr ' + (trOn ? 'on' : '')} title={isPdf ? '左侧原文、右侧整页译文，翻页时按需生成' : '在每段原文下方显示译文，随滚动按需生成'} onClick={onTrToggle}>对照翻译{trOn ? ' ●' : ''}</button>
           {trOn && <select id="trTarget" className="trSel" value={trTarget} onChange={e => onTrTarget?.(e.target.value)} title="自动：中文译成英文，其他语言译成中文">
             <option value="auto">自动</option><option value="中文">中文</option><option value="英文">英文</option>
           </select>}

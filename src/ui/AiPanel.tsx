@@ -26,6 +26,7 @@ interface Props {
   onLocateCfi?: (cfi: string) => void
   settingsVersion?: number // 设置变化时递增，面板据此刷新服务商 / 模式显示
   onGraphChange?: (g: ConceptGraph) => void // 当前图谱变化（供"概念探索"全屏页作为起点）
+  onExplore?: () => void // 右侧「概念」栏的「概念探索」按钮
 }
 
 interface Run { tab: Tab; question?: string; text: string; done: boolean; error?: string; hint?: string; graph?: ConceptGraph; qaId?: string }
@@ -52,7 +53,7 @@ export function renderMd(text: string): ReactNode[] {
   return out
 }
 
-export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, initialGraph, onGraphSaved, onLocateCfi, settingsVersion, onGraphChange }: Props) {
+export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, initialGraph, onGraphSaved, onLocateCfi, settingsVersion, onGraphChange, onExplore }: Props) {
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
   const [cfgLabel, setCfgLabel] = useState(() => labelOf())
@@ -159,7 +160,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
             onSave={async () => { const n = await saveConceptSet(graphs[graphs.length - 1], source?.id ?? null, null); onGraphSaved?.(); return n }}
             onLocate={() => { if (graphAnchorCfi && onLocateCfi) onLocateCfi(graphAnchorCfi) }}
             canLocate={!!graphAnchorCfi && !!onLocateCfi}
-            large={graphLarge} onToggleLarge={() => setGraphLarge(v => !v)} />
+            large={graphLarge} onToggleLarge={() => setGraphLarge(v => !v)} onExplore={onExplore} />
         )}
         {tab === 'notes' && (
           <div className="notes" id="notesTab">

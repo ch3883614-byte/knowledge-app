@@ -156,7 +156,9 @@ async def main():
             await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
             results['graph_large_closed'] = not (await pg.evaluate("document.querySelector('#graphWrap').classList.contains('large')"))
             # 全局概念图谱：全屏、所有概念、点击出详情、搜索定位、继续展开、Esc 关闭
-            await pg.click('#globalGraphBtn'); await pg.wait_for_timeout(700)
+            results['explore_btn_in_panel'] = await pg.is_visible('#opExplore')
+            await pg.click('#opExplore'); await pg.wait_for_timeout(700)
+            results['explore_btn_not_in_header'] = (await pg.query_selector('#globalGraphBtn')) is None
             results['global_open'] = await pg.is_visible('#globalGraph')
             results['global_nodes'] = await pg.eval_on_selector_all('#globalGraph .gnode', 'e=>e.length')
             gb = await (await pg.query_selector('#globalGraph [data-gnode="全景敞视主义"] circle')).bounding_box()
@@ -245,6 +247,20 @@ async def main():
                 cols.setdefault(x, []).append((y, it['str']))
             lines = [''.join(s for _, s in sorted(v, key=lambda t: -t[0])) for k, v in sorted(cols.items(), key=lambda kv: -kv[0])]
             results['jp_matches_expected'] = lines == JP_COLS
+            # 竖排 PDF 对照翻译：左原文右译文；段落按列自上而下、右到左聚合
+            if not await pg.is_visible('#trToggle.on'):
+                await pg.click('#trToggle'); await pg.wait_for_timeout(300)
+            for _ in range(150):
+                n_tr = await pg.eval_on_selector_all('#pdfTr .ptr:not(.pending)', 'e=>e.length')
+                if n_tr: break
+                await pg.wait_for_timeout(100)
+            results['pdf_tr_pane'] = await pg.is_visible('#pdfTr')
+            results['pdf_tr_paras'] = await pg.eval_on_selector_all('#pdfTr .ptr', 'e=>e.length')
+            results['pdf_tr_done'] = n_tr
+            results['pdf_tr_first_src'] = (await pg.eval_on_selector('#pdfTr .ptr', 'e=>e.title')) or ''
+            results['pdf_tr_layout'] = await pg.evaluate("(()=>{const a=document.querySelector('.pdf-host').getBoundingClientRect(), b=document.querySelector('#pdfTr').getBoundingClientRect(); return b.left >= a.right - 2 && Math.abs(b.top - a.top) < 4})()")
+            await pg.click('#trToggle'); await pg.wait_for_timeout(300)
+            results['pdf_tr_closed'] = not (await pg.is_visible('#pdfTr'))
             # 日文 PDF：选中 → 提问（翻译已改为正文「对照翻译」开关，仅 EPUB）
             await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')]; const r=document.createRange(); r.setStart(spans[0].firstChild,0);
                 r.setEnd(spans[Math.min(4,spans.length-1)].firstChild, 1); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); }""")

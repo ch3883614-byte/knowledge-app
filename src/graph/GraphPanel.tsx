@@ -15,11 +15,12 @@ interface Props {
   canLocate: boolean
   large: boolean
   onToggleLarge: () => void
+  onExplore?: () => void // 打开全屏「概念探索」，以当前图谱为起点
   canTopic?: boolean
   onAddToTopic?: () => Promise<void>
 }
 
-export default function GraphPanel({ graphs, selected, onSelect, onBack, onExpand, onSave, onLocate, canLocate, large, onToggleLarge, canTopic, onAddToTopic }: Props) {
+export default function GraphPanel({ graphs, selected, onSelect, onBack, onExpand, onSave, onLocate, canLocate, large, onToggleLarge, canTopic, onAddToTopic, onExplore }: Props) {
   const [faint, setFaint] = useState(true)
   const [hideAi, setHideAi] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -78,6 +79,7 @@ export default function GraphPanel({ graphs, selected, onSelect, onBack, onExpan
         <div className="ops">
           {!core && <button id="opExpand" className="pri" disabled={busy} onClick={async () => { setBusy(true); try { await onExpand(cur!.name) } finally { setBusy(false) } }}>继续展开</button>}
           <button id="opSave" onClick={async () => { const n = await onSave(); setMsg(`已存入概念库：${n} 个新概念`) }}>存入概念库</button>
+          {onExplore && <button id="opExplore" title="以这张图为起点，全屏逐层展开" onClick={onExplore}>概念探索 ↗</button>}
           <button id="opLocate" disabled={!canLocate} onClick={onLocate}>定位原文</button>
         </div>
       </div>
