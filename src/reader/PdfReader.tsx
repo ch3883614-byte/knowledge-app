@@ -23,6 +23,7 @@ interface Props {
   translation?: { on: boolean; target: string } // 对照翻译开关（PDF：左原文右译文）
   translations?: Record<string, string>
   onNeedTranslation?: (items: Array<{ href: string; key: string; text: string }>, force?: boolean) => void
+  onTrContext?: (info: { x: number; y: number; locate: () => void; retranslate: () => void }) => void // 译文段右键菜单
 }
 export interface PdfPara { href: string; key: string; text: string }
 const isCJK = (ch: string) => /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(ch)
@@ -97,7 +98,7 @@ export function parsePdfAnchor(cfi: string) {
   return m ? { page: Number(m[1]), start: Number(m[2]), end: Number(m[3]) } : null
 }
 
-export default function PdfReader({ file, scale, annotations, initialPage = 1, onSelect, onPageChange, onReady, maxPages = 20, translation, translations, onNeedTranslation }: Props) {
+export default function PdfReader({ file, scale, annotations, initialPage = 1, onSelect, onPageChange, onReady, maxPages = 20, translation, translations, onNeedTranslation, onTrContext }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const cbRef = useRef({ onSelect, onReady, onPageChange })
   cbRef.current = { onSelect, onReady, onPageChange }
@@ -289,6 +290,18 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
   }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const list = paras[pageNo] ?? []
+  // 在该页文本层里找到段落原文的字符偏移（去掉空白后匹配）
+  const findOffsets = (page: number, text: string) => {
+    try {
+      const spans = [...hostRef.current!.querySelectorAll(`.textLayer[data-page="${page}"] span`)] as HTMLElement[]
+      let full = '', norm = ''; const map: number[] = []
+      for (const s of spans) { const t = s.textContent || ''; full += t; for (let i = 0; i < t.length; i++) { if (!/\s/.test(t[i])) { norm += t[i]; map.push(full.length - t.length + i) } } }
+      const needle = text.replace(/\s+/g, '')
+      const k = norm.indexOf(needle.slice(0, 40))
+      if (k >= 0) return { start: map[k], end: map[Math.min(map.length - 1, k + needle.length - 1)] + 1, spans }
+    } catch { /* 用页级锚点兜底 */ }
+    return { start: 0, end: 1, spans: [] as HTMLElement[] }
+  }
   // 译文视为正文：在右栏选中译文 → 菜单照常弹出；锚点落在该段原文在页面文本层中的位置
   const onTrUp = (e: MouseEvent) => {
     const sel = window.getSelection()
@@ -298,19 +311,25 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
     const pane = e.currentTarget as HTMLElement
     const ptr = (sel.getRangeAt(0).startContainer.parentElement?.closest('.ptr') as HTMLElement | null) ?? pane.querySelector('.ptr:hover')
     const page = Number(ptr?.dataset.page || pageNo)
-    let start = 0, end = 1
-    try {
-      const spans = [...hostRef.current!.querySelectorAll(`.textLayer[data-page="${page}"] span`)] as HTMLElement[]
-      let full = '', norm = ''; const map: number[] = []
-      for (const s of spans) { const t = s.textContent || ''; full += t; for (let i = 0; i < t.length; i++) { if (!/\s/.test(t[i])) { norm += t[i]; map.push(full.length - t.length + i) } } }
-      const needle = (ptr?.title || text).replace(/\s+/g, '')
-      const k = norm.indexOf(needle.slice(0, 40))
-      if (k >= 0) { start = map[k]; end = map[Math.min(map.length - 1, k + needle.length - 1)] + 1 }
-    } catch { /* 用页级锚点兜底 */ }
+    const { start, end } = findOffsets(page, ptr?.dataset.text || text)
     const rect = sel.getRangeAt(0).getBoundingClientRect()
     cbRef.current.onSelect({ text, anchor: { anchor_type: 'page', value: `pdf:page:${page}:${start}-${end}` }, menuX: rect.right, menuY: rect.bottom + 8, translated: true })
   }
-  const onPtrClick = (p: PdfPara) => { if (window.getSelection()?.toString().trim()) return; trRef.current.need?.([p], true) } // 正在选中译文时不重译
+  // 译文段右键：定位原文（滚到该段并闪烁）/ 重新翻译
+  const onPtrContext = (e: MouseEvent<HTMLDivElement>, p: PdfPara) => {
+    e.preventDefault()
+    const page = Number(p.href.split(':')[2]) || pageNo
+    onTrContext?.({ x: e.clientX, y: e.clientY,
+      locate: () => {
+        const { start, end, spans } = findOffsets(page, p.text)
+        let pos = 0; const hit: HTMLElement[] = []
+        for (const s of spans) { const len = (s.textContent || '').length; if (pos < end && pos + len > start) hit.push(s); pos += len }
+        const target = hit[0] ?? hostRef.current!.querySelector(`.pdfPage[data-page="${page}"]`) as HTMLElement | null
+        target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        hit.forEach(s => s.classList.add('ks-flash')); setTimeout(() => hit.forEach(s => s.classList.remove('ks-flash')), 1600)
+      },
+      retranslate: () => trRef.current.need?.([p], true) })
+  }
   const onSplit = (clientX: number) => {
     const r = wrapRef.current?.getBoundingClientRect(); if (!r) return
     const pct = Math.round(Math.max(22, Math.min(72, (r.right - clientX) / r.width * 100)))
@@ -325,12 +344,12 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
           onPointerMove={e => { if (dragging) onSplit(e.clientX) }}
           onPointerUp={() => setDragging(false)} onPointerCancel={() => setDragging(false)} />
         <div className="pdfTr" id="pdfTr" style={{ width: `${trW}%` }} onPointerUp={onTrUp}>
-          <div className="pdfTrHead"><b>第 {pageNo} 页 · 译文</b><span className="muted">{list.length ? `${list.length} 段 · 点击整段可重译，选中可提问` : '正在提取文字…'}</span></div>
+          <div className="pdfTrHead"><b>第 {pageNo} 页 · 译文</b><span className="muted">{list.length ? `${list.length} 段 · 右键可定位原文 / 重译` : '正在提取文字…'}</span></div>
           {list.map(p => {
             const dst = trRef.current.cache[p.key]
-            return <div key={p.key} className={'ptr ' + (!dst ? 'pending' : dst === '__err__' ? 'err' : '')} data-ptr data-page={p.href.split(':')[2]} title={p.text}
-              onClick={() => onPtrClick(p)}>
-              {dst && dst !== '__err__' ? dst : dst === '__err__' ? '翻译失败，点击重试' : '译…'}
+            return <div key={p.key} className={'ptr ' + (!dst ? 'pending' : dst === '__err__' ? 'err' : '')} data-ptr data-page={p.href.split(':')[2]} data-text={p.text}
+              onContextMenu={e => onPtrContext(e, p)}>
+              {dst && dst !== '__err__' ? dst : dst === '__err__' ? '翻译失败，右键可重译' : '译…'}
             </div>
           })}
         </div>

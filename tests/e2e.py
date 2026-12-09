@@ -257,8 +257,12 @@ async def main():
             results['pdf_tr_pane'] = await pg.is_visible('#pdfTr')
             results['pdf_tr_paras'] = await pg.eval_on_selector_all('#pdfTr .ptr', 'e=>e.length')
             results['pdf_tr_done'] = n_tr
-            results['pdf_tr_first_src'] = (await pg.eval_on_selector('#pdfTr .ptr', 'e=>e.title')) or ''
+            results['pdf_tr_first_src'] = (await pg.eval_on_selector('#pdfTr .ptr', 'e=>e.dataset.text')) or ''
             results['pdf_tr_layout'] = await pg.evaluate("(()=>{const a=document.querySelector('.pdf-host').getBoundingClientRect(), b=document.querySelector('#pdfTr').getBoundingClientRect(); return b.left >= a.right - 2 && Math.abs(b.top - a.top) < 4})()")
+            await pg.click('#pdfTr .ptr:not(.pending)', button='right'); await pg.wait_for_timeout(300)
+            results['pdf_tr_menu'] = await pg.is_visible('#trMenu')
+            await pg.click('#trLocate'); await pg.wait_for_timeout(400)
+            results['pdf_tr_locate_flash'] = (await pg.eval_on_selector_all('.textLayer span.ks-flash', 'e=>e.length')) > 0
             await pg.click('#trToggle'); await pg.wait_for_timeout(300)
             await pg.click('#trToggle'); await pg.wait_for_timeout(600)  # 重新打开：验证自动缩放与分隔线
             # 打开对照翻译后 PDF 自动缩放到左栏宽度（页宽 ≤ 原文栏宽）
@@ -400,6 +404,14 @@ async def main():
             results['tr_sel_tag'] = '译文' in ((await pg.text_content('.selbox')) or '')
             results['tr_sel_not_retranslated'] = (await fr4.evaluate("document.querySelectorAll('.ks-tr.pending').length")) == 0
             await pg.keyboard.press('Escape'); await fr4.evaluate("getSelection().removeAllRanges()")
+            # 译文右键菜单：定位原文 / 重新翻译（不再有悬停提示）
+            results['tr_no_tooltip'] = (await fr4.evaluate("document.querySelector('.ks-tr:not(.pending)').getAttribute('title')")) in (None, '')
+            await fr4.click('.ks-tr:not(.pending)', button='right'); await pg.wait_for_timeout(300)
+            results['tr_menu_open'] = await pg.is_visible('#trMenu')
+            results['tr_menu_items'] = await pg.eval_on_selector_all('#trMenu button', 'e=>e.map(b=>b.textContent)')
+            await pg.click('#trRetranslate'); await pg.wait_for_timeout(800)
+            results['tr_menu_closed'] = not (await pg.is_visible('#trMenu'))
+            results['tr_retranslated_ok'] = (await fr4.evaluate("document.querySelectorAll('.ks-tr:not(.pending)').length")) >= 1
             await pg.click('#trToggle'); await pg.wait_for_timeout(300)
             results['tr_lines_after_off'] = await fr4.evaluate("document.querySelectorAll('.ks-tr').length")
             await pg.click('#trToggle'); await pg.wait_for_timeout(400)

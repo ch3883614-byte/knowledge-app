@@ -30,11 +30,12 @@ export function translatePrompt(input: PromptInput): ChatMessage[] {
 
 export type TranslatePref = 'auto' | '中文' | '英文'
 
-/** 整页对照翻译：一次翻译若干段（JSON 数组，顺序与段数必须一致） */
-export function translateBatchPrompt(items: string[], target: string, source?: string): ChatMessage[] {
+/** 整页对照翻译：一次翻译若干段（JSON 数组，顺序与段数必须一致）；style=plain 用于"重新翻译"：更易懂、拆短句 */
+export function translateBatchPrompt(items: string[], target: string, source?: string, style?: 'plain'): ChatMessage[] {
   const src = source ? `（原文是${source}）` : ''
   const body = items.map((t, i) => `[${i + 1}] ${t.replace(/\s+/g, ' ').slice(0, 4000)}`).join('\n')
-  return [{ role: 'system', content: '你是严谨的学术翻译，保留术语的准确性，译文自然、克制，不增删内容。只输出 JSON，不要任何解释。' },
+  const plain = style === 'plain' ? '这次请特别注重易懂：用准确、自然的现代中文，避免长难句，把复杂的句子拆成较短的句子，术语保持准确并保持一致，降低阅读门槛，但不增删内容。' : ''
+  return [{ role: 'system', content: '你是严谨的学术翻译，保留术语的准确性，译文自然、克制，不增删内容。' + plain + '只输出 JSON，不要任何解释。' },
     { role: 'user', content: `把下面 ${items.length} 段文本${src}翻译成${target}。只输出 JSON：{"t":["第 1 段译文","第 2 段译文"]}，数组长度必须等于 ${items.length}，顺序与原文一致；段落之间不要合并。\n\n${body}` }]
 }
 

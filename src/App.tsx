@@ -112,7 +112,7 @@ export default function App() {
       const dir = translationTargetFor(chunk[0].text, trTarget as any)
       const t0 = performance.now()
       try {
-        const raw = await streamChat(translateBatchPrompt(chunk.map(c => c.text), dir.target, dir.source), { mode, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: true, onDelta: () => {} })
+        const raw = await streamChat(translateBatchPrompt(chunk.map(c => c.text), dir.target, dir.source, force ? 'plain' : undefined), { mode, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: true, onDelta: () => {} })
         const arr: string[] = parseTranslationBatch(raw, chunk.length)
         chunk.forEach((c, j) => { saveTranslation(src.id, c.href, c.key, c.text, arr[j] || '__err__').catch(() => {}) })
         setTranslations(prev => { const n = { ...prev }; chunk.forEach((c, j) => { n[c.key] = arr[j] || '__err__' }); return n })
@@ -123,6 +123,9 @@ export default function App() {
     }
   }
   const trDoneCount = Object.values(translations).filter(v => v && v !== '__err__').length
+  // 译文右键菜单：定位原文 / 重新翻译
+  const [trMenu, setTrMenu] = useState<{ x: number; y: number; locate: () => void; retranslate: () => void } | null>(null)
+  const onTrContext = (info: { x: number; y: number; locate: () => void; retranslate: () => void }) => setTrMenu(info)
   useEffect(() => {
     const st = settings
     localStorage.setItem('ks.ai.provider', st.provider); localStorage.setItem('ks.ai.base', st.baseUrl); localStorage.setItem('ks.ai.model', st.model)
@@ -200,6 +203,7 @@ export default function App() {
       const t = e.target as HTMLElement | null
       if (!t || typeof t.closest !== 'function') return
       if (t.closest('.selmenu')) return
+      if (trMenu && !t.closest('.trMenu')) setTrMenu(null)
       if (t.closest('.reader-host')) return // 在正文里按下：可能是重新选择，交给 pointerup 判断
       setMenuVisible(false)
     }
@@ -399,10 +403,10 @@ export default function App() {
           {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi} theme={THEMES.find(t => t.id === settings.theme) ?? THEMES[0]}
             onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
             onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady}
-            translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} />}
+            translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext} />}
           {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
-            translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation}
+            translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext}
             onPageChange={(cur, total) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); updateSourceLocation(src.id, `page:${cur}`) } }}
             onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage, fitWidth: api.fitWidth } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
           </>)}
@@ -415,6 +419,11 @@ export default function App() {
 />}
       </div>
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
+      {trMenu && <div className="trMenu" id="trMenu" style={{ left: trMenu.x, top: trMenu.y }}
+        onPointerDown={e => e.stopPropagation()}>
+        <button id="trLocate" onClick={() => { trMenu.locate(); setTrMenu(null) }}>定位原文</button>
+        <button id="trRetranslate" onClick={() => { trMenu.retranslate(); setTrMenu(null); setNotice('已请求重新翻译：这次会用更易懂、更短句的译法'); setTimeout(() => setNotice(''), 2500) }}>重新翻译</button>
+      </div>}
       <SearchOverlay open={searchOpen} onClose={() => setSearchOpen(false)} onPick={onSearchPick} />
       {globalOpen && <GlobalGraph seed={lastGraph} onClose={() => setGlobalOpen(false)} onChanged={() => refresh()} />}
       <Drawer open={drawerOpen} initialTab={drawerTab} onClose={() => setDrawerOpen(false)} topics={topics} classified={classified} classStatus={classStatus}

@@ -31,11 +31,17 @@ button{font-family:inherit;cursor:pointer}
 .pdfWrap.dragging .pdf-host,.pdfWrap.dragging .pdfTr{pointer-events:none}
 .pdfTrHead{display:flex;align-items:center;gap:10px;padding:4px 0 10px;border-bottom:1px solid var(--line);margin-bottom:8px;font-size:13px}
 .pdfTrHead .muted{margin-left:auto;font-size:11.5px}
-.ptr{font-size:13.5px;line-height:1.75;color:#374151;padding:4px 0 10px;border-bottom:1px dashed #EEF0F3;cursor:pointer}
+.ptr{font-size:13.5px;line-height:1.75;color:#374151;padding:4px 0 10px;border-bottom:1px dashed #EEF0F3;cursor:default}
 .ptr:hover{color:#111}
 .ptr.pending{color:#9CA3AF;font-style:italic}
 .ptr.err{color:#B45309}
 .trTag{display:inline-block;margin:0 4px 0 6px;padding:0 6px;border-radius:4px;background:#EEF3F9;color:#1E3A5F;font-size:11px;line-height:18px;vertical-align:1px}
+/* 译文右键菜单 */
+.trMenu{position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;background:#fff;border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.14);border-radius:10px;padding:6px;min-width:120px}
+.trMenu button{border:0;background:transparent;border-radius:6px;padding:7px 12px;font-size:13px;text-align:left;font-family:inherit;color:var(--ink);cursor:pointer}
+.trMenu button:hover{background:#EEF3FB;color:var(--blue)}
+/* 定位原文时原文段落闪烁 */
+.textLayer span.ks-flash{background:#FDE9C8 !important;border-radius:2px;transition:background .4s}
 foliate-view{display:block;height:100%}
 .pdf-host{padding:24px 0;background:#E9EBEF;display:block;overflow:auto;text-align:center}
 .pdfPage{position:relative;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.12);flex:none}

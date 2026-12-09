@@ -20,6 +20,7 @@ interface Props {
   translation?: { on: boolean; target: string } // 整页对照翻译开关与目标语言
   translations?: Record<string, string> // 已缓存译文：key → 译文
   onNeedTranslation?: (items: TrItem[], force?: boolean) => void
+  onTrContext?: (info: { x: number; y: number; locate: () => void; retranslate: () => void }) => void // 译文行右键菜单
 }
 export interface TrItem { href: string; key: string; text: string }
 const trRef = { current: { on: false, target: '中文', cache: {} as Record<string, string>, need: undefined as undefined | ((items: TrItem[], force?: boolean) => void), refresh: () => {} } }
@@ -41,12 +42,11 @@ const cssFor = (size: number, theme = themeRef.current) => `
   img, svg, video { max-width: 100% !important; height: auto !important; }
   .ks-tr { margin: 2px 0 12px; padding-left: 10px; border-left: 2px solid #E3E7ED; color: #6B7280; font-size: 0.9em !important; line-height: 1.75 !important; }
   .ks-tr.pending { opacity: .55; font-style: italic; cursor: pointer; }
-  .ks-tr { cursor: pointer; }
-  .ks-tr:hover { border-left-color: #9DB3D1; color: #4B5563; }
+  .ks-tr { cursor: default; }
   .ks-tr.err { color: #B45309; }
 `
 
-export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme, translation, translations, onNeedTranslation }: Props) {
+export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme, translation, translations, onNeedTranslation, onTrContext }: Props) {
   const applyThemeRef = useRef<(t: ThemeSpec) => void>(() => {})
   useEffect(() => { themeRef.current = theme ?? { bg: '#FFFFFF' }; applyThemeRef.current(themeRef.current) }, [theme])
   // 对照翻译：开关 / 缓存变化时刷新所有已加载章节
@@ -57,8 +57,8 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     return () => clearTimeout(t)
   }, [translation?.on, translation?.target, translations, onNeedTranslation])
   const hostRef = useRef<HTMLDivElement>(null)
-  const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick })
-  cbRef.current = { onSelect, onRelocate, onAnnotationClick }
+  const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick, onTrContext })
+  cbRef.current = { onSelect, onRelocate, onAnnotationClick, onTrContext }
   const annRef = useRef(annotations)
   annRef.current = annotations
 
@@ -106,9 +106,10 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
         if (!st.on) { line?.remove(); continue }
         if (!line) { line = doc.createElement('div'); line.className = 'ks-tr'; el.after(line) }
         const dst = st.cache[key]
-        if (dst && dst !== '__err__') { line.textContent = dst; line.className = 'ks-tr'; line.title = text } // title 保留原文：点击可重译
-        else if (dst === '__err__') { line.textContent = '翻译失败，点击重试'; line.className = 'ks-tr err'; line.title = text }
-        else { line.textContent = '译…'; line.className = 'ks-tr pending'; line.title = text; pend.push({ href, key, text }) }
+        line.dataset.key = key; line.removeAttribute('title')
+        if (dst && dst !== '__err__') { line.textContent = dst; line.className = 'ks-tr' }
+        else if (dst === '__err__') { line.textContent = '翻译失败，右键可重译'; line.className = 'ks-tr err' }
+        else { line.textContent = '译…'; line.className = 'ks-tr pending'; pend.push({ href, key, text }) }
       }
       ;(doc as any).__ksPending = pend
     }
@@ -120,7 +121,7 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
       const items: TrItem[] = []
       for (const it of pend) {
         if (inflight.has(it.key)) continue
-        const el = Array.from(doc.querySelectorAll<HTMLElement>('.ks-tr')).find(x => x.title === it.text)
+        const el = Array.from(doc.querySelectorAll<HTMLElement>('.ks-tr')).find(x => x.dataset.key === it.key)
         const r = el?.getBoundingClientRect(); if (!r) continue
         if (r.top < vh * 2.2 && r.bottom > -vh) { inflight.add(it.key); items.push(it) }
       }
@@ -129,19 +130,26 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     const applyTranslationsAll = () => { for (const c of view.renderer?.getContents?.() ?? []) renderTranslations(c.doc, c.index); requestAll() }
     const requestAll = () => { for (const c of view.renderer?.getContents?.() ?? []) requestVisible(c.doc) }
     trRef.current.refresh = applyTranslationsAll
-    const onTrClick = (e: Event) => {
-      const t = e.target as HTMLElement; if (!t.classList?.contains('ks-tr') || !t.title) return
+    // 译文行右键：定位原文 / 重新翻译（不再用悬停提示，避免挡视线）
+    const onTrContext = (e: Event, index: number) => {
+      const t = e.target as HTMLElement; if (!t.classList?.contains('ks-tr')) return
+      e.preventDefault()
       const doc = t.ownerDocument
-      if (doc.getSelection()?.toString().trim()) return // 正在选中译文文字：不要重译
-      const href = hrefOf((doc as any).__ksIndex ?? 0)
-      trRef.current.need?.([{ href, key: `${href}|${hashText(t.title)}`, text: t.title }], true)
+      const srcEl = t.previousElementSibling as HTMLElement | null
+      const text = (srcEl?.textContent || '').trim(); if (!srcEl || !text) return
+      const href = hrefOf(index); const key = `${href}|${hashText(text)}`
+      const r = t.getBoundingClientRect()
+      const iframe = host.querySelector('iframe') as HTMLIFrameElement | null
+      let x = r.left, y = r.bottom + 4
+      if (iframe) { const ir = iframe.getBoundingClientRect(); x = ir.left + r.left * ir.width / (doc.defaultView?.innerWidth || ir.width); y = ir.top + r.bottom * ir.height / (doc.defaultView?.innerHeight || ir.height) + 4 }
+      cbRef.current.onTrContext?.({ x, y, locate: () => srcEl.scrollIntoView({ block: 'center', behavior: 'smooth' }), retranslate: () => trRef.current.need?.([{ href, key, text }], true) })
     }
 
     const attachDoc = (doc: Document, index: number) => {
       if (!doc || (doc as any).__ksHooked) return
       ;(doc as any).__ksHooked = true
       ;(doc as any).__ksIndex = index
-      doc.addEventListener('click', onTrClick)
+      doc.addEventListener('contextmenu', e => onTrContext(e, index))
       let trTimer: ReturnType<typeof setTimeout> | null = null
       doc.addEventListener('scroll', () => { if (!trRef.current.on) return; if (trTimer) return; trTimer = setTimeout(() => { trTimer = null; requestVisible(doc) }, 350) })
       setTimeout(() => { renderTranslations(doc, index); requestVisible(doc) }, 60)
