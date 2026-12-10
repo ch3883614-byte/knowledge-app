@@ -136,7 +136,7 @@ export default function Drawer(p: Props) {
               <div className="muted">按议题树整理你的划线、批注、笔记，附问答记录、概念库与书目；Obsidian / Logseq 可直接打开。</div>
 
               <h5>关于</h5>
-              <div className="muted">AI Reading Assistant · 预览版。所有数据（书籍信息、划线、笔记、收藏、概念、议题）保存在本机数据文件夹，可导出。</div>
+              <div className="muted">AI Reading Assistant。所有数据（书籍信息、划线、笔记、收藏、概念、议题）保存在本机数据文件夹，可导出。</div>
             </div>
           )}
         </div>

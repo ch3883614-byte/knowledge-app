@@ -49,6 +49,21 @@ async def wait_done(page, idx):
         await page.wait_for_timeout(100)
     return False
 
+async def drop_open(pg, name, wait_pdf=False):
+    """正式版左侧没有示例了：测试通过"拖放"导入 /samples 下的示例文件"""
+    import asyncio as _a
+    seq = await pg.evaluate('window.__openSeq || 0')
+    await pg.evaluate("""async (name) => { const res = await fetch('/samples/' + name); const blob = await res.blob(); const file = new File([blob], name); const dt = new DataTransfer(); dt.items.add(file); window.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })); window.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) }""", name)
+    for _ in range(300):
+        if (await pg.evaluate('window.__openSeq || 0')) > seq: break
+        await pg.wait_for_timeout(100)
+    if wait_pdf:
+        await pg.wait_for_timeout(500)
+        for _ in range(300):
+            if await pg.evaluate('!!window.__pdfReady'): break
+            await pg.wait_for_timeout(100)
+
+
 async def main():
     proc = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], cwd=APP, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_server(proc)
@@ -64,7 +79,7 @@ async def main():
             results['hint_without_selection'] = await pg.is_visible('.hintbox')
             await pg.click('#ptabs button[data-tab="ask"]')
             # ---- EPUB ----
-            await pg.click('[data-sample="sample.epub"]')
+            await drop_open(pg, 'sample.epub', wait_pdf=False)
             frame = None
             for _ in range(100):
                 for f in pg.frames:
@@ -221,7 +236,7 @@ async def main():
             last_cfi = await pg.evaluate("document.querySelector('foliate-view').lastLocation.cfi")
             # ---- 中文 PDF：文本层对齐 ----
             ext_before = (await pg.evaluate('window.__db.counts()'))['extractions']
-            await pg.click('[data-sample="sample_zh.pdf"]')
+            await drop_open(pg, 'sample_zh.pdf', wait_pdf=True)
             for _ in range(100):
                 if await pg.evaluate('window.__pdfReady'): break
                 await pg.wait_for_timeout(100)
@@ -245,7 +260,7 @@ async def main():
             await pg.click('#fontMinus'); await pg.wait_for_timeout(1500)
             await pg.screenshot(path=f'{APP}/tests/shot_pdf.png')
             # ---- 日文竖排 PDF ----
-            await pg.click('[data-sample="vertical_jp.pdf"]')
+            await drop_open(pg, 'vertical_jp.pdf', wait_pdf=True)
             for _ in range(100):
                 if await pg.evaluate('window.__pdfReady'): break
                 await pg.wait_for_timeout(100)
@@ -296,7 +311,7 @@ async def main():
                 await pg.click('.selmenu button[data-act="ask"]'); await pg.wait_for_timeout(2500)
                 results['jp_pdf_ask_run'] = await pg.is_visible('[data-run="ask"]')
             # 英文 PDF：选中 → 提问
-            await pg.click('[data-sample="sample_en.pdf"]')
+            await drop_open(pg, 'sample_en.pdf', wait_pdf=True)
             for _ in range(100):
                 if await pg.evaluate('window.__pdfReady'): break
                 await pg.wait_for_timeout(100)
@@ -308,7 +323,7 @@ async def main():
                 await pg.click('.selmenu button[data-act="ask"]'); await pg.wait_for_timeout(2500)
                 results['en_pdf_ask_run'] = await pg.is_visible('[data-run="ask"]')
             # 多页 PDF：可滚动、按钮翻页、键盘翻页、双击选词后菜单保持且可提问
-            await pg.click('[data-sample="sample_multi.pdf"]')
+            await drop_open(pg, 'sample_multi.pdf', wait_pdf=True)
             for _ in range(150):
                 if (await pg.eval_on_selector_all('.pdfPage', 'e=>e.length')) >= 3: break
                 await pg.wait_for_timeout(100)
@@ -353,7 +368,7 @@ async def main():
             results['topic_page_opened'] = await pg.is_visible('#topicPage')
             results['topic_page_items'] = await pg.eval_on_selector_all('#topicPage .titem', 'e=>e.length')
             # PDF 高亮：整段选区应全部覆盖（修复"只亮一半"）
-            await pg.click('[data-sample="sample_zh.pdf"]')
+            await drop_open(pg, 'sample_zh.pdf', wait_pdf=True)
             for _ in range(100):
                 if await pg.evaluate('window.__pdfReady'): break
                 await pg.wait_for_timeout(100)
@@ -365,7 +380,7 @@ async def main():
             results['pdf_full_range_highlight'] = [n_spans, await pg.eval_on_selector_all('.textLayer span.ks-hl', 'e=>e.length')]
             # ---- TXT / GBK TXT / DOCX：本地转 EPUB 后打开，章节、粗体、表格、图片保留 ----
             async def open_epub_sample(name):
-                await pg.click(f'[data-sample="{name}"]')
+                await drop_open(pg, name)
                 for _ in range(150):
                     try:
                         if await pg.evaluate("!!document.querySelector('foliate-view') && document.querySelector('foliate-view').renderer && document.querySelector('foliate-view').renderer.getContents().length"): return True
@@ -383,7 +398,7 @@ async def main():
             results['bookshelf_formats'] = await pg.eval_on_selector_all('.side .book small', 'e=>e.map(x=>x.textContent)')
             # ---- 界面：五列标签、隐藏书架正文仍在、抽屉设置（主题 / 服务商） ----
             await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
-            await pg.click('[data-sample="sample.epub"]'); await pg.wait_for_timeout(2000)
+            await drop_open(pg, 'sample.epub', wait_pdf=False); await pg.wait_for_timeout(2000)
             w0 = await pg.evaluate("document.querySelector('#reader').getBoundingClientRect().width")
             await pg.click('#togSide'); await pg.wait_for_timeout(400)
             w1 = await pg.evaluate("document.querySelector('#reader').getBoundingClientRect().width")

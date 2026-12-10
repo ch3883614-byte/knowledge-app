@@ -230,16 +230,7 @@ export default function App() {
     await loadAnns(src.id)
     setInitialGraph(await latestConceptGraph(src.id)) // 恢复这本书最近一次的概念图谱
     refresh()
-  }
-
-  const onSample = async (name: string, label: string, type: SourceType) => {
-    const res = await fetch(`/samples/${name}`)
-    const bytes = new Uint8Array(await res.arrayBuffer())
-    try {
-      const r = toOpenableFile(name, bytes)
-      const fmt = name.split('.').pop() ?? 'epub'
-      await openFile(r.file, (r.file.name.endsWith('.pdf') ? 'pdf' : 'epub') as SourceType, label, name.includes('jp') ? 'ja' : (name.includes('_en') ? 'en' : 'zh'), undefined, null, fmt)
-    } catch (e: any) { alert(e.message) }
+    ;(window as any).__openSeq = ((window as any).__openSeq || 0) + 1 // 测试用：一次打开完成
   }
 
   const onPickFile = async () => {
@@ -402,7 +393,6 @@ export default function App() {
     <div className="app-root">
       <header className="topbar">
         <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}><img className="brandIcon" src="/app-icon.png" alt="" />AI Reading Assistant</span>
-        <span className="tag">v0.12.6 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
@@ -418,7 +408,7 @@ export default function App() {
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
-        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSample={onSample} onOpenFile={f => openFile(f, f.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf', f.name, 'zh')} onOpenSource={openSourceById} onPickFile={onPickFile} topics={topics} onOpenTopic={openTopic} />}
+        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSource={openSourceById} onPickFile={onPickFile} topics={topics} onOpenTopic={openTopic} />}
         {sideOpen && <Splitter side="left" onResize={x => setSideW(clamp(x, 150, 420))} />}
         <main className="reader" id="reader">
           {viewRecords ? (
@@ -431,7 +421,7 @@ export default function App() {
               onLocate={locateClassified} />
           ) : (<>
           <button className="tiny backToRead" onClick={() => setViewTopicId(null)} style={{ display: viewTopicId ? '' : 'none' }}>← 返回阅读</button>
-          {!opened && <div className="empty">从左侧打开一个示例文件，或导入你自己的 EPUB / PDF。选中正文后，菜单里可以 提问、摘要、翻译、概念抽取，也可以 高亮、下划线、记笔记、收藏。</div>}
+          {!opened && <div className="empty"><b>导入一本书，开始阅读。</b><br />点左侧「打开本地文件」，或把文件直接拖进窗口（EPUB / PDF / TXT / MD / DOCX）。<br /><br />选中正文后，菜单里可以 <b>提问、摘要、概念抽取</b>，也可以 <b>高亮、下划线、记笔记、收藏</b>；外语书可打开工具条上的「对照翻译」。</div>}
           {opened && <ReaderToolbar api={readerApi} isPdf={!!isPdf} fontSize={fontSize} pdfScale={pdfScale} flow={flow} loc={loc}
             onFont={d => { const f = fontSize + d; setFontSize(f); apiRef.current?.setFontSize(f) }}
             onFontSet={f => { setFontSize(f); apiRef.current?.setFontSize(f) }}
