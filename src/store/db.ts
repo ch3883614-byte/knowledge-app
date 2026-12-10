@@ -17,6 +17,49 @@ export async function getDb() {
   return db
 }
 
+/** 正式版：一次性清掉预览版内置"示例文件"及其划线 / 笔记 / 收藏 / 问答 / 概念，以及随之变空的议题。
+ *  只认 没有本地路径 且 标题含「示例 / 验证 / 测试 / sample」的书，用户自己导入的书（有路径）不受影响。 */
+function purgePreviewSamples() {
+  if (typeof localStorage === 'undefined' || localStorage.getItem('ks.previewPurged') === '1') return
+  try {
+    const r = db.exec("SELECT id, title FROM sources WHERE (file_path IS NULL OR file_path = '') AND (title LIKE '%示例%' OR title LIKE '%验证%' OR title LIKE '%测试%' OR title LIKE 'sample%' OR title LIKE '拖放测试%')")
+    const ids = (r[0]?.values ?? []).map((v: any[]) => String(v[0]))
+    if (ids.length) {
+      const q = ids.map(() => '?').join(',')
+      const anchorIds = (db.exec(`SELECT id FROM anchors WHERE source_id IN (${q})`, ids)[0]?.values ?? []).map((v: any[]) => String(v[0]))
+      const annIds = (db.exec(`SELECT id FROM annotations WHERE source_id IN (${q})`, ids)[0]?.values ?? []).map((v: any[]) => String(v[0]))
+      const favIds = (db.exec(`SELECT id FROM favorites WHERE source_id IN (${q})`, ids)[0]?.values ?? []).map((v: any[]) => String(v[0]))
+      const refs = [...ids, ...anchorIds, ...annIds, ...favIds]
+      if (anchorIds.length) {
+        const aq = anchorIds.map(() => '?').join(',')
+        db.run(`DELETE FROM topic_items WHERE ref_id IN (${aq})`, anchorIds)
+        db.run(`DELETE FROM qa WHERE anchor_id IN (${aq})`, anchorIds)
+        db.run(`DELETE FROM extractions WHERE anchor_id IN (${aq})`, anchorIds)
+        db.run(`DELETE FROM concepts WHERE anchor_id IN (${aq})`, anchorIds)
+        db.run(`DELETE FROM anchors WHERE id IN (${aq})`, anchorIds)
+      }
+      if (refs.length) db.run(`DELETE FROM topic_items WHERE ref_id IN (${refs.map(() => '?').join(',')})`, refs)
+      db.run(`DELETE FROM annotations WHERE source_id IN (${q})`, ids)
+      db.run(`DELETE FROM favorites WHERE source_id IN (${q})`, ids)
+      db.run(`DELETE FROM translations WHERE source_id IN (${q})`, ids)
+      db.run(`DELETE FROM concepts WHERE source_id IN (${q})`, ids)
+      db.run(`DELETE FROM sources WHERE id IN (${q})`, ids)
+      db.run('DELETE FROM ai_ops') // 预览期的 AI 调用统计一并清零
+      // 随之变空的议题（没有条目、也没有子议题）逐层删除
+      for (let i = 0; i < 10; i++) {
+        const empty = db.exec(`SELECT t.id FROM topics t WHERE NOT EXISTS (SELECT 1 FROM topic_items i WHERE i.topic_id = t.id) AND NOT EXISTS (SELECT 1 FROM topics c WHERE c.parent_id = t.id)`)[0]?.values ?? []
+        if (!empty.length) break
+        const eq = empty.map((v: any[]) => String(v[0]))
+        db.run(`UPDATE annotations SET topic_id=NULL WHERE topic_id IN (${eq.map(() => '?').join(',')})`, eq)
+        db.run(`UPDATE favorites SET topic_id=NULL WHERE topic_id IN (${eq.map(() => '?').join(',')})`, eq)
+        db.run(`DELETE FROM topics WHERE id IN (${eq.map(() => '?').join(',')})`, eq)
+      }
+      scheduleSave()
+    }
+  } catch (e) { console.warn('清理示例数据失败', e) }
+  localStorage.setItem('ks.previewPurged', '1')
+}
+
 /** 旧版本数据库补列（已存在则忽略） */
 function migrate() {
   const cols: Array<[string, string]> = [['sources', 'last_cfi'], ['sources', 'format'], ['annotations', 'topic_id'], ['favorites', 'topic_id'], ['topics', 'parent_id'], ['topics', 'path'], ['topics', 'level']]
@@ -121,6 +164,8 @@ export async function exportDb(): Promise<Uint8Array> {
   return d.export()
 }
 
+;(window as any).__ksDb = { exportDb, importDb, listSources, listTopics, listFavorites, listQA } // 测试用
+
 /** 用已有字节替换内存数据库（启动时从数据文件夹加载） */
 export async function importDb(bytes: Uint8Array) {
   const d = await getDb()
@@ -128,6 +173,7 @@ export async function importDb(bytes: Uint8Array) {
   db = new SQL.Database(bytes)
   db.run(schema) // 补齐可能缺失的表
   migrate()
+  purgePreviewSamples() // 正式版首次启动：清掉预览版示例及其标注
   void d
 }
 

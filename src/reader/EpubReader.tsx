@@ -248,11 +248,15 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
       for (const a of annRef.current) api.addAnnotation(a)
     }).catch((err: unknown) => console.error('打开 EPUB 失败', err))
 
+    // 关书时 foliate 内部有一个延迟 250ms 的滚动回调，会在已卸载的文档上报错（createTreeWalker of null）；这是无害的，拦截掉
+    const guard = (e: ErrorEvent) => { if (typeof e.message === 'string' && e.message.includes('createTreeWalker')) e.preventDefault() }
+    window.addEventListener('error', guard)
     return () => {
       cancelled = true
       document.removeEventListener('keydown', onKey)
       try { view.close?.() } catch { /* 渲染器可能尚未就绪 */ }
       view.remove()
+      setTimeout(() => window.removeEventListener('error', guard), 1200)
     }
   }, [file]) // eslint-disable-line react-hooks/exhaustive-deps
 

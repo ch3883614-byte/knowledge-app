@@ -506,6 +506,25 @@ async def main():
             # 应用名 / 表格回退渲染（AI 若仍输出表格，界面显示成"名：值"列表）
             results['app_name'] = (await pg.text_content('#brand')).strip()
             results['render_md_table'] = await pg.evaluate("() => { const nodes = window.__renderMd('| 天干 | 甲 | 乙 |' + String.fromCharCode(10) + '|---|---|---|' + String.fromCharCode(10) + '| 天干 | 甲 | 乙 |' + String.fromCharCode(10) + '| 脏腑 | 胆 | 肝 |' + String.fromCharCode(10) + '正文'); const txt = n => (typeof n === 'string' || typeof n === 'number') ? String(n) : Array.isArray(n) ? n.map(txt).join('') : (n && n.props ? txt(n.props.children) : ''); const html = nodes.map(txt).join(' '); return html.indexOf('|') < 0 && html.includes('胆') && html.includes('肝') && html.includes('正文') }")
+            # 正式版：预览版示例书及其划线在下次启动时被清掉，用户自己的书保留
+            await pg.evaluate("localStorage.removeItem('ks.previewPurged')")
+            await drop_open(pg, 'sample_multi.pdf', wait_pdf=True)
+            await pg.wait_for_timeout(300)
+            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.textLayer span')].slice(0,6); const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(spans[5].firstChild, spans[5].textContent.length); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})) }""")
+            await pg.wait_for_timeout(300); await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(600)
+            seq = await pg.evaluate('window.__openSeq || 0')
+            await pg.evaluate("""async () => { const res = await fetch('/samples/sample_multi.pdf'); const blob = await res.blob(); const file = new File([blob], '我的论文.pdf'); const dt = new DataTransfer(); dt.items.add(file); window.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })); window.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) }""")
+            for _ in range(300):
+                if (await pg.evaluate('window.__openSeq || 0')) > seq: break
+                await pg.wait_for_timeout(100)
+            before_titles = await pg.evaluate("async () => (await window.__ksDb.listSources()).map(s => s.title)")
+            await pg.evaluate("async () => { const D = window.__ksDb; await D.importDb(await D.exportDb()) }") # 模拟重启：导出后重新导入 → 触发一次性清理
+            await pg.wait_for_timeout(300)
+            after_titles = await pg.evaluate("async () => (await window.__ksDb.listSources()).map(s => s.title)")
+            results['purge_removed_samples'] = (not any(('示例' in t or t.lower().startswith('sample') or t.startswith('拖放测试')) for t in after_titles)) and any(('sample' in t.lower() or t.startswith('拖放测试')) for t in before_titles)
+            is_sample = lambda t: ('示例' in t) or ('验证' in t) or ('测试' in t) or t.lower().startswith('sample')
+            results['purge_keeps_user_books'] = ('我的论文' in after_titles) and all((not is_sample(t)) for t in after_titles) and (len(after_titles) == len([t for t in before_titles if not is_sample(t)]))
+            results['purge_flag_set'] = (await pg.evaluate("localStorage.getItem('ks.previewPurged')")) == '1'
             results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:

@@ -1,6 +1,6 @@
 [package]
 name = "knowledge-app"
-version = "1.0.0"
+version = "1.0.1"
 description = "AI Reading Assistant：以议题为中心、本地优先的 AI 阅读与知识扩展工具"
 edition = "2021"
 
