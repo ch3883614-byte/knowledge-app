@@ -36,6 +36,10 @@ button{font-family:inherit;cursor:pointer}
 .ptr.pending{color:#9CA3AF;font-style:italic}
 .ptr.err{color:#B45309}
 .trTag{display:inline-block;margin:0 4px 0 6px;padding:0 6px;border-radius:4px;background:#EEF3F9;color:#1E3A5F;font-size:11px;line-height:18px;vertical-align:1px}
+/* 拖放文件提示层 */
+.dropMask{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:rgba(30,58,95,.12);border:3px dashed #9DB3D1;pointer-events:none;box-sizing:border-box}
+.dropCard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px 34px;font-size:22px;font-weight:600;color:#1E3A5F;box-shadow:0 10px 40px rgba(0,0,0,.14);display:flex;flex-direction:column;gap:6px;align-items:center}
+.dropCard small{font-size:12px;font-weight:400;color:var(--sub)}
 /* 译文右键菜单 */
 .trMenu{position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;background:#fff;border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.14);border-radius:10px;padding:6px;min-width:120px}
 .trMenu button{border:0;background:transparent;border-radius:6px;padding:7px 12px;font-size:13px;text-align:left;font-family:inherit;color:var(--ink);cursor:pointer}

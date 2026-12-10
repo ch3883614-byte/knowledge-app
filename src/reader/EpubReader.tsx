@@ -76,11 +76,16 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
       if (!r) return
       const paginated = r.getAttribute('flow') === 'paginated'
       if (paginated) { e.preventDefault(); if (Date.now() - lastTurn < 350) return; lastTurn = Date.now(); if (e.deltaY > 0 || e.deltaX > 0) view.goRight?.(); else view.goLeft?.(); return }
-      if (Date.now() - lastTurn < 1200) return
+      // foliate：size = 可见高度，viewSize = 本章内容总高，start = 已滚过的距离
       const atBottom = r.start + r.size >= r.viewSize - 4
       const atTop = r.start <= 4
-      if (e.deltaY > 0 && atBottom) { lastTurn = Date.now(); view.goRight?.() }
-      else if (e.deltaY < 0 && atTop) { lastTurn = Date.now(); view.goLeft?.() }
+      if (!(e.deltaY > 0 && atBottom) && !(e.deltaY < 0 && atTop)) return // 还在本章内部：交给浏览器正常滚动
+      e.preventDefault()
+      if (Date.now() - lastTurn < 400) return // 短章节连续滚动时稍作节流
+      lastTurn = Date.now()
+      // 章节比窗口短时 foliate 自带的翻页函数会原地不动，改为直接切到下一章 / 上一章
+      if (e.deltaY > 0) { if (r.atEnd) view.goRight?.(); else r.nextSection?.() }
+      else { if (r.atStart) view.goLeft?.(); else r.prevSection?.() }
     }
 
     const drawAnnotation = (detail: any) => {

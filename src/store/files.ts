@@ -9,6 +9,19 @@ export function formatOf(name: string): string {
   return ext === 'pdf' ? 'pdf' : 'epub' // txt/md/docx 已转为 epub
 }
 
+/** 拖进来的文件名是否是支持的书 / 文档格式 */
+export function isSupportedFile(name: string): boolean {
+  const ext = (name.split('.').pop() || '').toLowerCase()
+  return SUPPORTED_EXTENSIONS.includes(ext)
+}
+
+/** 浏览器里拖进来的 File 对象 → 可打开的书（桌面版拖放走路径，见 openBookByPath） */
+export async function openDroppedFile(f: File): Promise<OpenedFile | null> {
+  if (!isSupportedFile(f.name)) return null
+  const r = toOpenableFile(f.name, new Uint8Array(await f.arrayBuffer()))
+  return { file: r.file, path: null, title: r.title, converted: r.converted, format: formatOf(f.name) }
+}
+
 export async function pickBookFile(): Promise<OpenedFile | null> {
   if (window.__TAURI_INTERNALS__) {
     const { open } = await import('@tauri-apps/plugin-dialog')

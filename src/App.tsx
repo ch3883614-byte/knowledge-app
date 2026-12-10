@@ -17,7 +17,7 @@ import RecordsPage, { type RecordsKind } from './ui/RecordsPage'
 import { buildExport, getTranslations, saveTranslation, clearTranslations, logOp, type SearchHit } from './store/db'
 import { translateBatchPrompt, translationTargetFor } from './ai/prompts'
 import Drawer, { loadSettings, THEMES, type Settings } from './ui/Drawer'
-import { pickBookFile, openBookByPath } from './store/files'
+import { pickBookFile, openBookByPath, openDroppedFile, isSupportedFile, type OpenedFile } from './store/files'
 import { toOpenableFile } from './convert/converters'
 import { saveConceptSet } from './store/db'
 import type { AnnotationRecord, FavoriteRecord, LocationInfo, ReaderApi, SelectionInfo, Source, SourceType } from './types'
@@ -250,6 +250,47 @@ export default function App() {
     if (picked.converted) setNotice(`已在本地把 ${picked.format.toUpperCase()} 转为 EPUB，所有标注功能可用`)
   }
 
+  // 拖放文件到窗口任意位置 → 加入书架并打开（桌面版拿到路径，浏览器里拿到 File 对象）
+  const [dropHover, setDropHover] = useState(false)
+  const dropImport = async (items: Array<{ path: string } | { file: File }>) => {
+    let openedOk = 0, skipped: string[] = []
+    for (const it of items) {
+      try {
+        let o: OpenedFile | null
+        if ('path' in it) { if (!isSupportedFile(it.path)) { skipped.push(it.path.split(/[\\/]/).pop() || it.path); continue }; o = await openBookByPath(it.path) }
+        else o = await openDroppedFile(it.file)
+        if (!o) { skipped.push('file' in it ? it.file.name : it.path); continue }
+        await openFile(o.file, o.format === 'pdf' ? 'pdf' : 'epub', o.title, 'zh', undefined, o.path, o.format)
+        openedOk++
+      } catch (e: any) { skipped.push(('file' in it ? it.file.name : it.path) + '（' + (e.message || '读取失败') + '）') }
+    }
+    if (skipped.length) setNotice(`未加入：${skipped.join('、')}（支持的格式：epub / pdf / txt / md / docx）`), setTimeout(() => setNotice(''), 6000)
+    else if (openedOk > 1) setNotice(`已加入 ${openedOk} 本书，打开的是最后一个`), setTimeout(() => setNotice(''), 3000)
+  }
+  useEffect(() => {
+    if (window.__TAURI_INTERNALS__) { // 桌面版：拖放事件由 Tauri 提供（带文件路径）
+      let unlisten: (() => void) | undefined
+      ;(async () => {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window')
+        unlisten = await getCurrentWindow().onDragDropEvent(({ payload }: any) => {
+          if (payload.type === 'enter' || payload.type === 'over') setDropHover(true)
+          else if (payload.type === 'leave') setDropHover(false)
+          else if (payload.type === 'drop') { setDropHover(false); if (payload.paths?.length) void dropImport(payload.paths.map((p: string) => ({ path: p }))) }
+        })
+      })()
+      return () => { unlisten?.() }
+    }
+    // 浏览器：HTML5 拖放
+    let depth = 0
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types?.includes('Files')
+    const onEnter = (e: DragEvent) => { e.preventDefault(); if (hasFiles(e)) { depth++; setDropHover(true) } }
+    const onOver = (e: DragEvent) => e.preventDefault()
+    const onLeave = () => { depth = Math.max(0, depth - 1); if (depth === 0) setDropHover(false) }
+    const onDrop = (e: DragEvent) => { e.preventDefault(); depth = 0; setDropHover(false); const files = [...(e.dataTransfer?.files ?? [])]; if (files.length) void dropImport(files.map(file => ({ file }))) }
+    window.addEventListener('dragenter', onEnter); window.addEventListener('dragover', onOver); window.addEventListener('dragleave', onLeave); window.addEventListener('drop', onDrop)
+    return () => { window.removeEventListener('dragenter', onEnter); window.removeEventListener('dragover', onOver); window.removeEventListener('dragleave', onLeave); window.removeEventListener('drop', onDrop) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const openSourceById = async (id: string): Promise<boolean> => {
     if (openedRef.current?.source.id === id) return true
     const src = sources.find(s => s.id === id)
@@ -360,8 +401,8 @@ export default function App() {
   return (
     <div className="app-root">
       <header className="topbar">
-        <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}><img className="brandIcon" src="/app-icon.png" alt="" />个人知识系统</span>
-        <span className="tag">v0.12.5 预览版</span>
+        <span className="brand" id="brand" title="收藏与设置" onClick={() => { setDrawerTab('favorites'); setDrawerOpen(v => !v) }}><img className="brandIcon" src="/app-icon.png" alt="" />AI Reading Assistant</span>
+        <span className="tag">v0.12.6 预览版</span>
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
@@ -418,6 +459,7 @@ export default function App() {
           initialGraph={initialGraph} onGraphSaved={refresh} onLocateCfi={cfi => apiRef.current?.goTo(cfi)} settingsVersion={settingsVersion} onGraphChange={setLastGraph}
 />}
       </div>
+      {dropHover && <div className="dropMask" id="dropMask"><div className="dropCard">松开，加入书架<small>epub · pdf · txt · md · docx</small></div></div>}
       {menuVisible && <SelectionMenu sel={sel} onAction={onAction} onClose={() => setMenuVisible(false)} />}
       {trMenu && <div className="trMenu" id="trMenu" style={{ left: trMenu.x, top: trMenu.y }}
         onPointerDown={e => e.stopPropagation()}>

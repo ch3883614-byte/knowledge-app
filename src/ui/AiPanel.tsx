@@ -41,8 +41,26 @@ function inline(s: string): ReactNode[] {
 }
 export function renderMd(text: string): ReactNode[] {
   const out: ReactNode[] = []
-  text.split('\n').forEach((raw, i) => {
+  const lines = text.split('\n')
+  const tableRows: string[] = [] // 累积表格行，整块结束后按"名：值"列表渲染（界面不画表格）
+  const flushTable = (key: string) => {
+    if (!tableRows.length) return
+    const cells = (r: string) => r.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(c => c.trim())
+    tableRows.forEach(r => {
+      const c = cells(r)
+      if (c.every(x => !x)) return
+      out.push(<div key={key + r} className="md-li">• <b>{c[0]}</b>{c.slice(1).length ? '：' + c.slice(1).filter(Boolean).join('、') : ''}</div>)
+    })
+    tableRows.length = 0
+  }
+  lines.forEach((raw, i) => {
     const line = raw.trimEnd()
+    if (line.trim().startsWith('|')) {
+      if (!/^\s*\|?\s*:?-{2,}/.test(line)) tableRows.push(line) // 跳过分隔行 |---|
+      if (i === lines.length - 1) flushTable(`t${i}`)
+      return
+    }
+    flushTable(`t${i}`)
     const h = /^#{1,4}\s+(.*)$/.exec(line)
     if (h) { out.push(<div key={i} className="md-h">{inline(h[1])}</div>); return }
     const li = /^\s*(?:[-*•]|\d+[.、)])\s+(.*)$/.exec(line)
@@ -53,6 +71,7 @@ export function renderMd(text: string): ReactNode[] {
   return out
 }
 
+;(window as any).__renderMd = renderMd // 测试用
 export default function AiPanel({ source, sel, pending, annotations, activeAnnotationId, noteDraft, onSaveNote, onUpdateNote, onDeleteAnnotation, onGoToAnnotation, initialGraph, onGraphSaved, onLocateCfi, settingsVersion, onGraphChange, onExplore }: Props) {
   const [tab, setTab] = useState<Tab>('ask')
   const [mode, setMode] = useState(detectMode())
@@ -142,7 +161,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
         ))}
       </div>
       <div className="pscope">
-        <span className={'mode ' + mode} title="AI 配置在左上角「个人知识系统」→ 设置">● {mode === 'mock' ? '模拟模式' : cfgLabel}</span>
+        <span className={'mode ' + mode} title="AI 配置在左上角「AI Reading Assistant」→ 设置">● {mode === 'mock' ? '模拟模式' : cfgLabel}</span>
       </div>
       <div className="pbody" ref={bodyRef} id="pbody">
         {tab !== 'notes' && !sel && <div className="hint">在正文中选中一段文字后，点击弹出菜单；也可以直接在下方提问。</div>}

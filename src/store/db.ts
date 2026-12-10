@@ -362,7 +362,7 @@ export async function buildExport(): Promise<{ md: string; json: string }> {
   const topics = await listTopics(), items = await classifiedItems(), qa = await listQADetail(), concepts = await listConceptsFull(), sources = await listSources()
   const byPath = new Map<string, typeof items>()
   for (const it of items) { const k = it.topic_path || '未归类'; if (!byPath.has(k)) byPath.set(k, []); byPath.get(k)!.push(it) }
-  const L: string[] = [`# 个人知识系统导出`, '', `导出时间：${new Date().toLocaleString('zh-CN')}`, '', `## 议题`, '']
+  const L: string[] = [`# AI Reading Assistant 导出`, '', `导出时间：${new Date().toLocaleString('zh-CN')}`, '', `## 议题`, '']
   const emit = (path: string) => {
     const depth = path.split(' / ').length; const name = path.split(' / ').pop()!
     L.push(`${'#'.repeat(Math.min(6, depth + 1))} ${name}`, '')

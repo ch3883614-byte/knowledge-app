@@ -10,7 +10,8 @@ export interface PromptInput {
 }
 
 const SYSTEM_BASE = '你是一位人文社科领域的阅读助手，用中文回答，表述准确、克制，避免空话。' +
-  '回答中引用原文时用「」标出；若依据的是 AI 自身的延伸而非文本，请明确标注"[AI 延伸]"。'
+  '回答中引用原文时用「」标出；若依据的是 AI 自身的延伸而非文本，请明确标注"[AI 延伸]"。' +
+  '格式要求：不要使用 Markdown 表格（界面无法渲染表格，会显示成一串竖线），并列或分类信息一律用分点列表或短段落表达。'
 
 export function askPrompt(input: PromptInput, question: string): ChatMessage[] {
   const user = `【选中文本】\n「${input.selectedText}」\n\n【前后文（节选）】\n${input.contextExcerpt ?? '（无）'}\n\n【章节记忆】\n${input.chapterMemory ?? '（暂无）'}\n\n【问题】\n${question}`
@@ -68,7 +69,7 @@ export interface ContextBlock { kind: string; source: string; text: string }
 export function topicAskPrompt(question: string, blocks: ContextBlock[]): ChatMessage[] {
   const ctx = blocks.map((b, i) => `[${i + 1}]（${b.kind} · 来源：${b.source}）\n${b.text.slice(0, 600)}`).join('\n\n')
   const total = Math.min(ctx.length, 7000)
-  return [{ role: 'system', content: '你是一位帮助读者把多份材料放在一起思考的助手，用中文回答。只能依据下面给出的材料作答；每个要点末尾用 [来源：书名或材料名] 标注依据，综合多处时列出多个来源；若某处是你自己的延伸而非材料所示，必须标注 [AI 延伸]。材料之间若存在分歧，请明确指出分歧所在。' },
+  return [{ role: 'system', content: '你是一位帮助读者把多份材料放在一起思考的助手，用中文回答。不要使用 Markdown 表格（界面无法渲染），并列信息用分点列表。只能依据下面给出的材料作答；每个要点末尾用 [来源：书名或材料名] 标注依据，综合多处时列出多个来源；若某处是你自己的延伸而非材料所示，必须标注 [AI 延伸]。材料之间若存在分歧，请明确指出分歧所在。' },
     { role: 'user', content: `以下是我在议题「材料」下积累的内容：\n\n${ctx.slice(0, total)}\n\n请回答：${question}` }]
 }
 

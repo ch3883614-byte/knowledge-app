@@ -192,6 +192,20 @@ async def main():
             after = await pg.evaluate("document.querySelector('foliate-view').lastLocation.cfi")
             results['wheel_next_section'] = (before != after)
             results['wheel_cfi_after'] = after[:12]
+            # 滚动模式：章节比窗口短时滚轮逐章前进；章节比窗口长时滚轮在本章内平滑滚动
+            import re as _re
+            loc0 = await pg.text_content('.rtoolbar .loc')
+            await pg.mouse.move(700, 400); await pg.mouse.wheel(0, 300); await pg.wait_for_timeout(600)
+            loc1 = await pg.text_content('.rtoolbar .loc')
+            results['wheel_short_section_advances'] = loc0 != loc1
+            await pg.select_option('#tocSelect', index=1); await pg.wait_for_timeout(1500) # 回到第一章
+            await pg.set_viewport_size({'width': 1400, 'height': 420}); await pg.wait_for_timeout(800)
+            results['wheel_scrolls_inside_section'] = False
+            for _ in range(8): # 逐章前进，直到遇到比窗口长的章节：此时滚轮应在本章内平滑滚动
+                await pg.mouse.move(700, 200); await pg.mouse.wheel(0, 150); await pg.wait_for_timeout(450)
+                m = await pg.evaluate("(()=>{const r=document.querySelector('foliate-view').renderer; return [r.start, r.size, r.viewSize]})()")
+                if m[2] > m[1] + 8 and m[0] > 0: results['wheel_scrolls_inside_section'] = True; break
+            await pg.set_viewport_size({'width': 1400, 'height': 900}); await pg.wait_for_timeout(600)
             # 面板 / 书架收起与分割线拖动
             await pg.click('#togPanel'); await pg.wait_for_timeout(200); results['panel_collapsed'] = not (await pg.is_visible('.panel'))
             await pg.click('#togPanel'); await pg.wait_for_timeout(200)
@@ -461,6 +475,22 @@ async def main():
             await pg.click('[data-theme="white"]'); await pg.wait_for_timeout(400)
             await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
             results['drawer_closed_esc'] = not (await pg.is_visible('#drawer'))
+            # 拖放文件到窗口 → 加入书架并打开；不支持的格式给出提示
+            if '隐藏' not in ((await pg.text_content('#togSide')) or ''): await pg.click('#togSide'); await pg.wait_for_timeout(300)
+            n_before = await pg.eval_on_selector_all('.item.book', 'e=>e.length')
+            await pg.evaluate("""async () => { const res = await fetch('/samples/sample_multi.pdf'); const blob = await res.blob(); const file = new File([blob], '拖放测试.pdf'); const dt = new DataTransfer(); dt.items.add(file); window.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })); await new Promise(r => setTimeout(r, 60)); window.__dropMaskShown = !!document.querySelector('#dropMask'); window.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) }""")
+            results['drop_mask_shown'] = await pg.evaluate('window.__dropMaskShown')
+            for _ in range(100):
+                if await pg.evaluate('window.__pdfReady'): break
+                await pg.wait_for_timeout(100)
+            results['drop_imported'] = (await pg.eval_on_selector_all('.item.book', 'e=>e.length')) == n_before + 1 and await pg.evaluate("document.body.innerText.includes('拖放测试')")
+            results['drop_mask_gone'] = not await pg.is_visible('#dropMask')
+            await pg.evaluate("""async () => { const dt = new DataTransfer(); dt.items.add(new File(['x'], '照片.png')); window.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })); window.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) }""")
+            await pg.wait_for_timeout(600)
+            results['drop_unsupported_notice'] = await pg.evaluate("document.body.innerText.includes('未加入')")
+            # 应用名 / 表格回退渲染（AI 若仍输出表格，界面显示成"名：值"列表）
+            results['app_name'] = (await pg.text_content('#brand')).strip()
+            results['render_md_table'] = await pg.evaluate("() => { const nodes = window.__renderMd('| 天干 | 甲 | 乙 |' + String.fromCharCode(10) + '|---|---|---|' + String.fromCharCode(10) + '| 天干 | 甲 | 乙 |' + String.fromCharCode(10) + '| 脏腑 | 胆 | 肝 |' + String.fromCharCode(10) + '正文'); const txt = n => (typeof n === 'string' || typeof n === 'number') ? String(n) : Array.isArray(n) ? n.map(txt).join('') : (n && n.props ? txt(n.props.children) : ''); const html = nodes.map(txt).join(' '); return html.indexOf('|') < 0 && html.includes('胆') && html.includes('肝') && html.includes('正文') }")
             results['js_errors'] = [e for e in errors if 'favicon' not in e]
             await b.close()
     finally:

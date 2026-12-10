@@ -60,7 +60,7 @@ async function tauriStream(messages: ChatMessage[], opt: StreamOptions) {
 
 /* ---------- 2. 浏览器直连 ---------- */
 async function directStream(messages: ChatMessage[], opt: StreamOptions) {
-  if (!opt.apiKey) throw new Error('未填写 API 密钥（点左上角「个人知识系统」→ 设置 → AI 配置）')
+  if (!opt.apiKey) throw new Error('未填写 API 密钥（点左上角「AI Reading Assistant」→ 设置 → AI 配置）')
   const body: Record<string, unknown> = { model: opt.model, messages, stream: true }
   if (opt.json) body.response_format = { type: 'json_object' }
   const res = await fetch(`${opt.baseUrl || 'https://api.deepseek.com'}/chat/completions`, {
