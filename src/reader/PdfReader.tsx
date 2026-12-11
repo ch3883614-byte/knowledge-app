@@ -16,8 +16,9 @@ interface Props {
   scale: number
   annotations: AnnotationRecord[]
   initialPage?: number
+  initialRatio?: number // 页内相对位置（0~1）：重新挂载后也停在这一页的同一处
   onSelect: (sel: SelectionInfo) => void
-  onPageChange?: (current: number, total: number) => void
+  onPageChange?: (current: number, total: number, inPageRatio?: number) => void
   onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void; goToPage: (n: number) => void; fitWidth?: () => number }) => void
   maxPages?: number
   translation?: { on: boolean; target: string } // 对照翻译开关（PDF：左原文右译文）
@@ -91,6 +92,7 @@ export function itemsToParas(items: Array<{ str: string; transform: number[]; wi
 }
 
 export const PDF_HL_CLASS = 'ks-hl', PDF_UL_CLASS = 'ks-ul'
+const clamp01 = (v: number) => Math.max(0, Math.min(0.95, Number.isFinite(v) ? v : 0))
 
 /** 把 "pdf:page:N:start-end" 解析为页码与偏移 */
 export function parsePdfAnchor(cfi: string) {
@@ -98,7 +100,7 @@ export function parsePdfAnchor(cfi: string) {
   return m ? { page: Number(m[1]), start: Number(m[2]), end: Number(m[3]) } : null
 }
 
-export default function PdfReader({ file, scale, annotations, initialPage = 1, onSelect, onPageChange, onReady, maxPages = 20, translation, translations, onNeedTranslation, onTrContext }: Props) {
+export default function PdfReader({ file, scale, annotations, initialPage = 1, initialRatio = 0, onSelect, onPageChange, onReady, maxPages = 2000, translation, translations, onNeedTranslation, onTrContext }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const cbRef = useRef({ onSelect, onReady, onPageChange })
   cbRef.current = { onSelect, onReady, onPageChange }
@@ -116,6 +118,8 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
   const wrapRef = useRef<HTMLDivElement>(null)
   const page1WRef = useRef(0) // 第 1 页在 scale=1 时的宽度
   const [dragging, setDragging] = useState(false)
+  // 页内相对位置：缩放 / 重排后回到页面内的同一处，而不是页首
+  const inPageRef = useRef({ file: null as File | null, page: 1, ratio: 0 })
   // 当前页（及下一页）的段落提取与按需翻译
   useEffect(() => {
     if (!translation?.on) return
@@ -136,8 +140,11 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
 
   useEffect(() => {
     let cancelled = false
+    let ioRender: IntersectionObserver | null = null // 视口附近的页 → 按需渲染
+    let ioEvict: IntersectionObserver | null = null // 离得很远的页 → 释放画布与文字层
     const host = hostRef.current!
     host.innerHTML = ''
+    window.__pdfReady = false
 
     const pageEls = () => [...host.querySelectorAll('.pdfPage')] as HTMLElement[]
     const currentPage = () => {
@@ -212,7 +219,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       const { TextLayerBuilder } = await viewerPromise
       const buf = await file.arrayBuffer()
       const pdf = await pdfjs.getDocument({ data: buf, cMapUrl: '/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdfjs/standard_fonts/' }).promise
-      if (cancelled) return
+      if (cancelled) { void pdf.destroy(); return }
       pdfRef.current = pdf
       window.__pdfTextItems = async (pageNo: number) => {
         const page = await pdf.getPage(pageNo)
@@ -227,25 +234,64 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
         const s = (hostRef.current.clientWidth - 48) / page1WRef.current
         return Math.round(Math.max(0.4, Math.min(4, s)) * 100) / 100
       }
-      for (let i = 1; i <= n && !cancelled; i++) {
-        const page = await pdf.getPage(i)
-        const viewport = page.getViewport({ scale })
-        if (i === 1) page1WRef.current = viewport.width / scale
+      const pageOf = new Map<number, any>()
+      const sizeOf = (page: any) => { const vp = page.getViewport({ scale }); return { w: vp.width, h: vp.height } }
+      // 第一步：每页占位，文档总高一次到位，阅读位置立刻恢复——不必等整本画完
+      // 先按第 1 页的尺寸给所有页占位（绝大多数 PDF 各页等大），于是滚动位置可以立即恢复且不会被"后面的页还没出现"卡住；
+      // 随后逐页换成真实尺寸，轮到阅读位置那一页时再精确恢复一次
+      const first = await pdf.getPage(1)
+      if (cancelled) return
+      pageOf.set(1, first)
+      const s1 = sizeOf(first)
+      page1WRef.current = s1.w / scale
+      const els: HTMLElement[] = []
+      for (let i = 1; i <= n; i++) {
         const pageEl = document.createElement('div')
         pageEl.className = 'pdfPage'
         pageEl.dataset.page = String(i)
-        pageEl.style.width = `${viewport.width}px`
-        pageEl.style.height = `${viewport.height}px`
+        pageEl.style.width = `${s1.w}px`
+        pageEl.style.height = `${s1.h}px`
+        host.appendChild(pageEl)
+        els.push(pageEl)
+      }
+      // 页内位置：同一实例重排（如缩放）用最近一次滚动记录；重新挂载（如从记录页回来）用 App 记下的那一份
+      const target = inPageRef.current.file === file ? inPageRef.current : (initialRatio > 0.02 ? { file, page: initialPage, ratio: initialRatio } : null)
+      const restore = () => {
+        const page = target ? target.page : initialPage
+        if (page <= 1 && !target) return
+        const el = els[Math.max(0, Math.min(n, page) - 1)]; if (!el) return
+        host.scrollTop = Math.max(0, el.offsetTop - 24 + (target ? target.ratio * el.offsetHeight : 0))
+      }
+      restore()
+      for (let i = 2; i <= n && !cancelled; i++) {
+        const page = await pdf.getPage(i)
+        if (cancelled) return
+        pageOf.set(i, page)
+        const sz = sizeOf(page)
+        if (Math.abs(sz.w - s1.w) > 0.5 || Math.abs(sz.h - s1.h) > 0.5) { els[i - 1].style.width = `${sz.w}px`; els[i - 1].style.height = `${sz.h}px` }
+        if (i === (target ? target.page : initialPage)) restore()
+      }
+      if (cancelled) return
+      // 第二步：画布与文字层按需渲染——只画视口附近的页；离得很远的页释放，滚回来再画
+      const rendered = new Set<number>()
+      const queue: number[] = []
+      let pumping = false
+      const renderPage = async (i: number) => {
+        const page = pageOf.get(i); if (!page) return
+        const pageEl = host.querySelector(`.pdfPage[data-page="${i}"]`)
+        if (!pageEl || cancelled) return
+        const viewport = page.getViewport({ scale })
         const canvas = document.createElement('canvas')
         canvas.width = Math.floor(viewport.width * dpr)
         canvas.height = Math.floor(viewport.height * dpr)
         canvas.style.width = '100%'
         canvas.style.height = '100%'
         pageEl.appendChild(canvas)
-        host.appendChild(pageEl)
         const ctx = canvas.getContext('2d')!
-        await page.render({ canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined } as any).promise
-        if (cancelled) break // 切换文件时中止，避免 pdf.js 在已销毁的文档上建文本层
+        try {
+          await page.render({ canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined } as any).promise
+        } catch (e: any) { if (!cancelled && e?.name !== 'RenderingCancelledException') console.warn('页面渲染失败', i) }
+        if (cancelled) { pageEl.querySelectorAll('canvas').forEach(c => c.remove()); return }
         const tl = new TextLayerBuilder({ pdfPage: page })
         tl.div.className = 'textLayer'
         tl.div.dataset.page = String(i)
@@ -253,15 +299,44 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
         tl.div.style.setProperty('--total-scale-factor', String(viewport.scale))
         pageEl.appendChild(tl.div)
         try { await tl.render({ viewport, images: null } as any) } catch { if (!cancelled) console.warn('文本层渲染失败', i) }
-        if (cancelled) break
       }
-      if (cancelled) return
-      applyAnnotations(annRef.current)
+      const pump = async () => {
+        if (pumping || cancelled) return
+        pumping = true
+        try {
+          while (queue.length && !cancelled) {
+            const cur = currentPage()
+            queue.sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur)) // 离当前页最近的先画
+            const i = queue.shift()!
+            if (rendered.has(i)) continue
+            await renderPage(i)
+            if (cancelled) break
+            rendered.add(i)
+            if (Math.abs(i - currentPage()) > 4) { // 画的时候用户已经滚远：立刻释放，不留内存
+              rendered.delete(i); host.querySelector(`.pdfPage[data-page="${i}"]`)?.querySelectorAll('canvas, .textLayer').forEach(el => el.remove())
+            }
+            applyAnnotations(annRef.current)
+            if (!window.__pdfReady && (i === currentPage() || i === initialPage)) { window.__pdfReady = true; if (trRef.current.on) setTrTick(t => t + 1) }
+          }
+        } finally { pumping = false }
+      }
+      const pageNoOf = (en: IntersectionObserverEntry) => Number((en.target as HTMLElement).dataset.page)
+      ioRender = new IntersectionObserver(entries => {
+        for (const en of entries) if (en.isIntersecting && !rendered.has(pageNoOf(en))) queue.push(pageNoOf(en))
+        void pump()
+      }, { root: host, rootMargin: '900px 0px' })
+      ioEvict = new IntersectionObserver(entries => {
+        for (const en of entries) {
+          const i = pageNoOf(en)
+          if (en.isIntersecting || !rendered.has(i)) continue
+          rendered.delete(i)
+          en.target.querySelectorAll('canvas, .textLayer').forEach(el => el.remove())
+        }
+      }, { root: host, rootMargin: '4000px 0px' })
+      pageEls().forEach(el => { ioRender!.observe(el); ioEvict!.observe(el) })
       totalRef.current = n
-      if (initialPage > 1) { const el = pageEls()[Math.min(n, initialPage) - 1]; if (el) host.scrollTop = Math.max(0, el.offsetTop - 24) }
       cbRef.current.onPageChange?.(currentPage(), n)
       cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next, goToPage, fitWidth })
-      window.__pdfReady = true
       ;(window as any).__itemsToParas = itemsToParas
       if (trRef.current.on) setTrTick(t => t + 1)
     })().catch(err => console.error('打开 PDF 失败', err))
@@ -276,7 +351,14 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       cbRef.current.onSelect({ text, anchor, menuX: rect.right, menuY: rect.bottom + 8 })
     }
     host.addEventListener('pointerup', onUp)
-    const onScroll = () => { const c = currentPage(); cbRef.current.onPageChange?.(c, totalRef.current); setPageNo(c) }
+    // 占位阶段（totalRef 尚为 0）的滚动事件不上报：那时恢复位置触发的滚动会被误记成第 1 页；占位完成后会统一上报一次
+    const onScroll = () => {
+      if (!totalRef.current) return
+      const c = currentPage(); setPageNo(c)
+      const el = pageEls()[c - 1]
+      if (el && el.offsetHeight > 0) inPageRef.current = { file, page: c, ratio: clamp01((host.scrollTop - el.offsetTop) / el.offsetHeight) }
+      cbRef.current.onPageChange?.(c, totalRef.current, inPageRef.current.page === c && inPageRef.current.file === file ? inPageRef.current.ratio : 0)
+    }
     host.addEventListener('scroll', onScroll)
     // 键盘翻页：方向键上下 / PageUp / PageDown / 空格
     const onKey = (e: KeyboardEvent) => {
@@ -286,7 +368,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, o
       if (e.key === 'PageUp' || e.key === 'ArrowUp') { e.preventDefault(); prev() }
     }
     document.addEventListener('keydown', onKey)
-    return () => { cancelled = true; host.removeEventListener('pointerup', onUp); host.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); window.__pdfTextItems = undefined; window.__pdfReady = false }
+    return () => { cancelled = true; ioRender?.disconnect(); ioEvict?.disconnect(); void pdfRef.current?.destroy?.(); host.removeEventListener('pointerup', onUp); host.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); window.__pdfTextItems = undefined; window.__pdfReady = false }
   }, [file, scale]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const list = paras[pageNo] ?? []

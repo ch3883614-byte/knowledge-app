@@ -65,6 +65,8 @@ export default function App() {
   const [noteDraft, setNoteDraft] = useState<SelectionInfo | null>(null)
   const [fontSize, setFontSize] = useState(17)
   const [pdfScale, setPdfScale] = useState(1.4)
+  const scaleBeforeFitRef = useRef(0) // 开对照翻译前记下缩放，关掉时还原
+  const pdfRatioById = useRef(new Map<string, number>()) // PDF 页内相对位置：从记录页等处回到阅读时停在同一处
   const [flow, setFlow] = useState<'scrolled' | 'paginated'>(loadSettings().defaultFlow)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [globalOpen, setGlobalOpen] = useState(false)
@@ -429,16 +431,17 @@ export default function App() {
             onPdfScale={f => setPdfScale(s => clamp(s * f, 0.6, 3))}
             onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }}
             trOn={trOn} trTarget={trTarget} trStatus={trOn ? `已译 ${trDoneCount} 段` : ''}
-            onTrToggle={() => setTrOn(v => { const nv = !v; localStorage.setItem('ks.tr.on', nv ? '1' : '0'); if (nv && isPdf) setTimeout(() => { const s = apiRef.current?.fitWidth?.(); if (s) setPdfScale(s) }, 80); return nv })}
+            onTrToggle={() => setTrOn(v => { const nv = !v; localStorage.setItem('ks.tr.on', nv ? '1' : '0'); if (isPdf) { if (nv) { scaleBeforeFitRef.current = pdfScale; setTimeout(() => { const s = apiRef.current?.fitWidth?.(); if (s) setPdfScale(s) }, 80) } else if (scaleBeforeFitRef.current) { setPdfScale(scaleBeforeFitRef.current); scaleBeforeFitRef.current = 0 } } return nv })}
             onTrTarget={v => { setTrTarget(v); localStorage.setItem('ks.translate.target', v) }} />}
           {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi} theme={THEMES.find(t => t.id === settings.theme) ?? THEMES[0]}
             onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
             onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady}
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext} />}
           {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
+            initialRatio={pdfRatioById.current.get(opened.source.id) ?? 0}
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext}
-            onPageChange={(cur, total) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); updateSourceLocation(src.id, `page:${cur}`) } }}
+            onPageChange={(cur, total, ratio) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); if (typeof ratio === 'number' && ratio) pdfRatioById.current.set(src.id, ratio); updateSourceLocation(src.id, `page:${cur}`) } }}
             onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage, fitWidth: api.fitWidth } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
           </>)}
         </main>

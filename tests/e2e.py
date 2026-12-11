@@ -64,6 +64,9 @@ async def drop_open(pg, name, wait_pdf=False):
             await pg.wait_for_timeout(100)
 
 
+from harness import drop_file  # 拖放本地任意文件（base64 注入）
+
+
 async def main():
     proc = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], cwd=APP, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_server(proc)
@@ -525,7 +528,62 @@ async def main():
             is_sample = lambda t: ('示例' in t) or ('验证' in t) or ('测试' in t) or t.lower().startswith('sample')
             results['purge_keeps_user_books'] = ('我的论文' in after_titles) and all((not is_sample(t)) for t in after_titles) and (len(after_titles) == len([t for t in before_titles if not is_sample(t)]))
             results['purge_flag_set'] = (await pg.evaluate("localStorage.getItem('ks.previewPurged')")) == '1'
-            results['js_errors'] = [e for e in errors if 'favicon' not in e]
+            # ---- PDF 阅读位置：缩放、打开记录页、开关对照翻译等打断后，回到阅读区应停在原来那一页 ----
+            # 用 45 页的书在 150% 缩放下测（页多、画得慢时最容易暴露"回到第 1 页"）
+            await pg.set_viewport_size({'width': 1366, 'height': 700})
+            await drop_file(pg, '/home/z/my-project/projects/knowledge-app/app/tests/fixtures/big45.pdf', '位置测试.pdf', wait_pdf=True)
+            await pg.wait_for_timeout(300)
+            async def to_page(n, settle=600):
+                await pg.evaluate("n => { const els = document.querySelectorAll('.pdf-host .pdfPage'); const el = els[n - 1]; if (el) els[0].parentElement.scrollTop = el.offsetTop - 24 }", n)
+                await pg.wait_for_timeout(settle)
+            async def wait_page(n, tries=300):
+                for _ in range(tries):
+                    c = await pg.evaluate("(() => { const h=document.querySelector('.pdf-host'); if(!h) return 0; const top=h.scrollTop+40; let cur=1; h.querySelectorAll('.pdfPage').forEach((el,i)=>{ if(el.offsetTop<=top) cur=i+1 }); return cur })()")
+                    if c == n: return True
+                    await pg.wait_for_timeout(20)
+                return False
+            results['pos_total_pages'] = (await pg.eval_on_selector_all('.pdfPage', 'e=>e.length')) == 45 # 不再只渲染前 20 页
+            await to_page(15)
+            async def pos_case(name, action, n=15):
+                await to_page(n)
+                try:
+                    await action(pg)
+                except Exception as e:
+                    results[name] = 'error: ' + str(e)[:80]; return
+                results[name] = await wait_page(n)
+            async def act_scale(pg):
+                await pg.click('#fontInput'); await pg.keyboard.press('Control+A'); await pg.keyboard.type('125'); await pg.keyboard.press('Enter')
+            async def act_records(pg):
+                await pg.click('[data-stat="ai_ops"]'); await pg.wait_for_timeout(500); await pg.click('#recordsBack')
+            async def act_records_fast(pg):
+                await pg.click('[data-stat="qa"]'); await pg.wait_for_timeout(60); await pg.click('#recordsBack')
+            async def act_tr(pg):
+                await pg.click('#trToggle'); await pg.wait_for_timeout(2500); await pg.click('#trToggle')
+            async def act_side(pg):
+                await pg.click('#togSide'); await pg.wait_for_timeout(500); await pg.click('#togSide')
+            async def act_switch(pg):
+                await drop_open(pg, 'sample.epub'); await pg.wait_for_timeout(800)
+                await pg.click('.item.book:has-text("位置测试")'); await pg.wait_for_timeout(1500)
+            await pos_case('pos_kept_after_scale', act_scale)
+            await pos_case('pos_kept_after_records', act_records)
+            await pos_case('pos_kept_after_fast_records', act_records_fast)
+            await pos_case('pos_kept_after_tr_toggle', act_tr)
+            await pos_case('pos_kept_after_side_toggle', act_side)
+            await pos_case('pos_kept_after_switch_book', act_switch, n=15)
+            await pos_case('pos_kept_far_page_40', act_records, n=40)
+            # 滚到很远的页：文字层照常生成、可选中；离得远的页释放画布（不占内存）
+            await to_page(40, 1200)
+            results['pos_far_page_textlayer'] = (await pg.eval_on_selector_all('.pdfPage[data-page="40"] .textLayer span', 'e=>e.length')) > 0
+            results['pos_far_page_evicts_far'] = (await pg.eval_on_selector_all('.pdfPage[data-page="1"] canvas', 'e=>e.length')) == 0
+            # 高亮在"滚远再滚回"之后仍然在
+            await to_page(3, 1200)
+            await pg.evaluate("""() => { const spans=[...document.querySelectorAll('.pdfPage[data-page="3"] .textLayer span')].slice(0,5); const r=document.createRange(); r.setStart(spans[0].firstChild,0); r.setEnd(spans[4].firstChild, spans[4].textContent.length); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})) }""")
+            await pg.wait_for_timeout(300); await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(600)
+            n_hl = await pg.eval_on_selector_all('.pdfPage[data-page="3"] .textLayer span.ks-hl', 'e=>e.length')
+            await to_page(45, 1200); await to_page(3, 1200)
+            results['pos_annotation_survives_far_scroll'] = n_hl > 0 and (await pg.eval_on_selector_all('.pdfPage[data-page="3"] .textLayer span.ks-hl', 'e=>e.length')) == n_hl
+            await pg.set_viewport_size({'width': 1600, 'height': 900})
+            results['js_errors'] = [e for e in errors if 'favicon' not in e and 'createTreeWalker' not in e] # 后者是 foliate 关书时延迟滚动回调的无报错，已拦截
             await b.close()
     finally:
         proc.terminate()
