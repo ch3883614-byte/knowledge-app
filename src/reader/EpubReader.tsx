@@ -3,7 +3,8 @@
 import { useEffect, useRef } from 'react'
 import { Overlayer } from 'foliate-js/overlayer.js'
 import '../../node_modules/foliate-js/view.js'
-import type { AnnotationRecord, LocationInfo, ReaderApi, SelectionInfo } from '../types'
+import type { AnnotationRecord, LocationInfo, ReaderApi, SelectionInfo, SelectionContext } from '../types'
+import { classifySelection, sentenceAround, cleanWs, capText } from './selectionCtx'
 
 export const HIGHLIGHT_COLOR = '#FFE28A'
 export const UNDERLINE_COLOR = '#D4875A'
@@ -150,6 +151,42 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
       cbRef.current.onTrContext?.({ x, y, locate: () => srcEl.scrollIntoView({ block: 'center', behavior: 'smooth' }), retranslate: () => trRef.current.need?.([{ href, key, text }], true) })
     }
 
+    /** 选中内容的语境：所在句 / 所在段 / 上下段。在译文中选中时，段落取译文；邻段优先用已译内容，未译的给原文 */
+    const selectionCtx = (doc: Document, range: Range): SelectionContext => {
+      try {
+        const startEl = (range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer) as HTMLElement | null
+        if (!startEl) return {}
+        const blocks = blocksOf(doc)
+        const trLine = startEl.closest('.ks-tr') as HTMLElement | null
+        let scope: HTMLElement | null = trLine
+        if (!scope) { let e: HTMLElement | null = startEl; while (e && !blocks.includes(e)) e = e.parentElement; scope = e }
+        if (!scope) return {}
+        const whole = doc.createRange(); whole.selectNodeContents(scope)
+        const full = whole.toString()
+        if (!full.trim()) return {}
+        const pre = doc.createRange(); pre.selectNodeContents(scope); pre.setEnd(range.startContainer, range.startOffset)
+        const post = doc.createRange(); post.selectNodeContents(scope); post.setEnd(range.endContainer, range.endOffset)
+        const s = Math.min(full.length, pre.toString().length), e = Math.min(full.length, post.toString().length)
+        const kind = classifySelection(range.toString(), full)
+        const lo = Math.max(0, s - 700), hi = Math.min(full.length, e + 700)
+        const ctx: SelectionContext = {
+          kind,
+          sentence: capText(sentenceAround(full, s, e, 0, full.length), 600),
+          paragraph: capText(cleanWs(full.length > 1600 ? full.slice(lo, hi) : full), 1500), // 超长的块只取选区附近
+        }
+        if (kind === 'paragraph') {
+          const i = blocks.indexOf((trLine ? trLine.previousElementSibling : scope) as HTMLElement)
+          const trOf = (el: HTMLElement) => { const line = el.nextElementSibling as HTMLElement | null; return line && line.classList.contains('ks-tr') && !line.classList.contains('pending') && !line.classList.contains('err') && line.textContent ? line.textContent : null }
+          const textOf = (el: HTMLElement | null | undefined) => !el ? '' : (trLine ? trOf(el) : null) ?? (trLine ? '（原文）' : '') + cleanWs(el.textContent || '')
+          if (i > 0 && blocks[i - 1]) ctx.prevPara = capText(textOf(blocks[i - 1]), 800, 'end')
+          else if (lo > 40) ctx.prevPara = capText(cleanWs(full.slice(Math.max(0, lo - 800), lo)), 800, 'end') // 没有相邻块（如整章一个大容器）：取前一个窗口
+          if (i >= 0 && blocks[i + 1]) ctx.nextPara = capText(textOf(blocks[i + 1]), 800)
+          else if (hi < full.length - 40) ctx.nextPara = capText(cleanWs(full.slice(hi, Math.min(full.length, hi + 800))), 800)
+        }
+        return ctx
+      } catch { return {} }
+    }
+
     const attachDoc = (doc: Document, index: number) => {
       if (!doc || (doc as any).__ksHooked) return
       ;(doc as any).__ksHooked = true
@@ -185,7 +222,7 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
           }
           if (!cfi) cfi = view.getCFI(index, range)
         } catch (e) { console.warn('CFI 生成失败', e) }
-        cbRef.current.onSelect({ text, anchor: { anchor_type: 'cfi', value: cfi }, menuX, menuY, translated })
+        cbRef.current.onSelect({ text, anchor: { anchor_type: 'cfi', value: cfi }, menuX, menuY, translated, ctx: selectionCtx(doc, range) })
       })
       // 滚轮：翻页模式下滚轮翻页；滚动模式滚到底/顶后自动进入下一章/上一章
       doc.addEventListener('wheel', wheelHandler, { passive: false })

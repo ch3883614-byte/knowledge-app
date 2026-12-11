@@ -41,6 +41,7 @@ export function detectMode(): AiMode {
 
 export async function streamChat(messages: ChatMessage[], opt: StreamOptions): Promise<string> {
   if (opt.signal?.aborted) throw new DOMException('aborted', 'AbortError')
+  ;(window as any).__lastChat = messages // 测试用：最近一次发给模型的消息
   if (opt.mode === 'mock') return mockStream(messages, opt)
   if (window.__TAURI_INTERNALS__) return tauriStream(messages, opt)
   return directStream(messages, opt)

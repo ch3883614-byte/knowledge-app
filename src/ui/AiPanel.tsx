@@ -1,7 +1,7 @@
 // AI 面板：对话 / 摘要 / 概念抽取 / 笔记。全部流式输出；结果写入 SQLite。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { streamChat, detectMode, aiConfig, PROVIDERS } from '../ai/client'
-import { askPrompt, summaryPrompt, extractPrompt } from '../ai/prompts'
+import { askPrompt, ASK_LABEL, summaryPrompt, extractPrompt } from '../ai/prompts'
 import { parseConceptGraph, type ConceptGraph } from '../ai/validate'
 import { extractAroundPrompt } from '../ai/prompts'
 import { addAnchor, saveQA, saveExtraction, logOp, saveConceptSet } from '../store/db'
@@ -86,6 +86,7 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
   const [busy, setBusy] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const selRef = useRef(sel); selRef.current = sel // 最新的选区（含稍后补上的语境）
 
   useEffect(() => { bodyRef.current?.scrollTo(0, bodyRef.current.scrollHeight) }, [runs, noteDraft])
   useEffect(() => { window.__aiMode = mode }, [mode])
@@ -104,15 +105,22 @@ export default function AiPanel({ source, sel, pending, annotations, activeAnnot
     lastNonce.current = pending.nonce
     setTab(pending.action)
     if (pending.action === 'notes') return // 笔记：由 App 设置 noteDraft，面板显示编辑器
-    const q = pending.action === 'ask' ? '请解释这段文字的核心意思，并指出它在理论上可能牵涉的概念。' : undefined
-    run(pending.action, q) // eslint-disable-line react-hooks/exhaustive-deps
+    const q = pending.action === 'ask' ? ASK_LABEL : undefined // 界面上只显示这一句，完整提示词见 prompts.ts
+    if (pending.action !== 'ask') { run(pending.action, q); return } // eslint-disable-line react-hooks/exhaustive-deps
+    // PDF 正文选区的语境是异步补上的：稍等它到位，提问才带得上所在句 / 所在段
+    const nonce = pending.nonce
+    void (async () => {
+      for (let i = 0; i < 12 && !selRef.current?.ctx && source?.type === 'pdf' && !selRef.current?.translated; i++) await new Promise(r => setTimeout(r, 60))
+      if (lastNonce.current !== nonce) return // 期间又来了新的操作
+      run('ask', q)
+    })()
   }, [pending])
 
   const run = async (t: Tab, question?: string) => {
     if (t !== 'ask' && !sel) { pushHint('请先在正文中选中一段文字，再使用这个功能。'); return }
     const text = sel?.text ?? ''
     const q = t === 'ask' ? (question ?? input) : undefined
-    const messages = t === 'ask' ? askPrompt({ selectedText: text }, q ?? '')
+    const messages = t === 'ask' ? askPrompt({ selectedText: text, ...(selRef.current?.ctx ?? {}) }, q ?? '') // 连同选中时的语境（所在句 / 所在段 / 上下段）
       : t === 'summary' ? summaryPrompt({ selectedText: text })
       : extractPrompt({ selectedText: text })
     const id = runs.length

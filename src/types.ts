@@ -40,12 +40,23 @@ export interface ExtractionRecord {
   created_at: string
 }
 
+export type SelKind = 'word' | 'sentence' | 'paragraph'
+/** 选中内容的语境：提问时连同选区一并发给 AI（所在句 / 所在段 / 上下段） */
+export interface SelectionContext {
+  kind?: SelKind
+  sentence?: string // 选中内容所在的句子
+  paragraph?: string // 选中内容所在的段落
+  prevPara?: string // 上一段
+  nextPara?: string // 下一段
+}
+
 export interface SelectionInfo {
   text: string
   anchor: { anchor_type: AnchorType; value: string }
   menuX: number
   menuY: number
   translated?: boolean // 选中的是译文（锚点仍指向原文段落）
+  ctx?: SelectionContext // 语境（选中时由阅读器填好；PDF 正文选区在文字段落就绪后补上）
 }
 
 export interface AnnotationRecord {

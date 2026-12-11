@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import type { AnnotationRecord, SelectionInfo } from '../types'
+import type { AnnotationRecord, SelectionInfo, SelectionContext, SelKind } from '../types'
+import { classifySelection, sentenceAround, cleanWs, capText, paraRanges } from './selectionCtx'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 ;(globalThis as any).pdfjsLib = pdfjs
@@ -18,6 +19,7 @@ interface Props {
   initialPage?: number
   initialRatio?: number // 页内相对位置（0~1）：重新挂载后也停在这一页的同一处
   onSelect: (sel: SelectionInfo) => void
+  onContext?: (ctx: SelectionContext) => void // 正文选区的语境（所在句 / 所在段 / 上下段），文字段落就绪后补上
   onPageChange?: (current: number, total: number, inPageRatio?: number) => void
   onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void; goToPage: (n: number) => void; fitWidth?: () => number }) => void
   maxPages?: number
@@ -100,10 +102,10 @@ export function parsePdfAnchor(cfi: string) {
   return m ? { page: Number(m[1]), start: Number(m[2]), end: Number(m[3]) } : null
 }
 
-export default function PdfReader({ file, scale, annotations, initialPage = 1, initialRatio = 0, onSelect, onPageChange, onReady, maxPages = 2000, translation, translations, onNeedTranslation, onTrContext }: Props) {
+export default function PdfReader({ file, scale, annotations, initialPage = 1, initialRatio = 0, onSelect, onContext, onPageChange, onReady, maxPages = 2000, translation, translations, onNeedTranslation, onTrContext }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const cbRef = useRef({ onSelect, onReady, onPageChange })
-  cbRef.current = { onSelect, onReady, onPageChange }
+  const cbRef = useRef({ onSelect, onReady, onPageChange, onContext })
+  cbRef.current = { onSelect, onReady, onPageChange, onContext }
   const annRef = useRef(annotations)
   annRef.current = annotations
   const totalRef = useRef(0)
@@ -113,6 +115,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, i
   const trRef = useRef({ on: false, cache: {} as Record<string, string>, need: undefined as undefined | ((items: PdfPara[], force?: boolean) => void) })
   trRef.current = { on: !!translation?.on, cache: translations ?? {}, need: onNeedTranslation }
   const parasRef = useRef(paras); parasRef.current = paras
+  const pageParasRef = useRef(new Map<number, PdfPara[]>()) // 各页的文字段落缓存（提取译文段落时顺带写入，供选中语境用）
   const [trTick, setTrTick] = useState(0) // PDF 加载完成后若开关已开，补一次提取
   const [trW, setTrW] = useState(() => Number(localStorage.getItem('ks.pdfTrW')) || 44) // 译文栏宽度（%）
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -128,7 +131,7 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, i
       const pdf = pdfRef.current; if (!pdf) return
       for (const n of [pageNo, pageNo + 1]) {
         if (n > totalRef.current || parasRef.current[n]) continue
-        try { const page = await pdf.getPage(n); const tc = await page.getTextContent(); const ps = itemsToParas(tc.items, `pdf:page:${n}`); if (alive && ps.length) setParas(prev => ({ ...prev, [n]: ps })) } catch { /* 忽略 */ }
+        try { const page = await pdf.getPage(n); const tc = await page.getTextContent(); const ps = itemsToParas(tc.items, `pdf:page:${n}`); pageParasRef.current.set(n, ps); if (alive && ps.length) setParas(prev => ({ ...prev, [n]: ps })) } catch { /* 忽略 */ }
       }
       setTimeout(() => { const list = parasRef.current[pageNo] ?? []; const todo = list.filter(p => !trRef.current.cache[p.key]); if (todo.length) trRef.current.need?.(todo) }, 120)
     }
@@ -213,6 +216,45 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, i
       if (span.firstChild && sel.anchorNode === span.firstChild) start += sel.anchorOffset
       const len = sel.toString().length
       return { anchor_type: 'page', value: `pdf:page:${pageEl.dataset.page}:${start}-${start + Math.max(1, len)}` }
+    }
+
+    // 选中文字的语境：所在句 / 所在段 / 上下段。位置按本页文字层的真实字符偏移计算，段落按 pdf 文字内容切分后映射回文字层
+    const itemParas = async (pn: number) => { const page = await pdfRef.current.getPage(pn); const tc = await page.getTextContent(); const ps = itemsToParas(tc.items, `pdf:page:${pn}`); pageParasRef.current.set(pn, ps); return { ps, full: tc.items.map((it: any) => it.str).join('') } }
+    const edgePara = async (pn: number, which: 'first' | 'last'): Promise<string> => {
+      try {
+        const cached = pageParasRef.current.get(pn)
+        const { ps, full } = cached ? { ps: cached, full: (await itemParas(pn)).full } : await itemParas(pn)
+        const rs = paraRanges(full, ps.map(p => p.text)).filter(Boolean) as Array<[number, number]>
+        const hit = which === 'last' ? rs[rs.length - 1] : rs[0]
+        return hit ? capText(cleanWs(full.slice(hit[0], hit[1])), 800, which === 'last' ? 'end' : 'start') : ''
+      } catch { return '' }
+    }
+    const textCtx = async (posA: number, posB: number, selText: string, pn: number): Promise<SelectionContext> => {
+      const spans = [...host.querySelectorAll(`.textLayer[data-page="${pn}"] span`)] as HTMLElement[]
+      const full = spans.map(x => x.textContent || '').join('')
+      const s = Math.min(posA, posB), e = Math.max(posA, posB)
+      let ps = pageParasRef.current.get(pn) ?? []
+      if (!ps.length) { try { ps = (await itemParas(pn)).ps } catch { ps = [] } }
+      const ranges = paraRanges(full, ps.map(p => p.text))
+      let p = -1
+      for (let i = 0; i < ranges.length; i++) { const r = ranges[i]; if (!r) continue; if (r[0] <= s + 2) p = i; else break }
+      const r = p >= 0 ? ranges[p] : null
+      const lo = r ? r[0] : 0, hi = r ? r[1] : full.length
+      const paraText = cleanWs(full.slice(lo, hi))
+      let kind: SelKind = r ? classifySelection(selText, paraText) : classifySelection(selText, '')
+      if (r && e > hi + 3) kind = 'paragraph' // 选区越过了本段末尾（多段）
+      const ctx: SelectionContext = { kind, sentence: capText(sentenceAround(full, s, e, lo, hi), 600), paragraph: capText(paraText, 1500) }
+      if (kind === 'paragraph') {
+        // 上一段 / 下一段：本页内的相邻段落；本页首段 / 末段则取上一页末段 / 下一页首段
+        let prev: [number, number] | null = null
+        for (let i = p - 1; i >= 0; i--) { const q = ranges[i]; if (q) { prev = q; break } }
+        if (prev) ctx.prevPara = capText(cleanWs(full.slice(prev[0], prev[1])), 800, 'end')
+        else if (pn > 1) ctx.prevPara = await edgePara(pn - 1, 'last')
+        const next = ranges.slice(p + 1).find(x => !!x) as [number, number] | null | undefined
+        if (next) ctx.nextPara = capText(cleanWs(full.slice(next[0], next[1])), 800)
+        else if (pn < totalRef.current) ctx.nextPara = await edgePara(pn + 1, 'first')
+      }
+      return ctx
     }
 
     ;(async () => {
@@ -349,6 +391,10 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, i
       const rect = sel.getRangeAt(0).getBoundingClientRect()
       const anchor = getSelectionAnchor() ?? { anchor_type: 'page' as const, value: 'page:1' }
       cbRef.current.onSelect({ text, anchor, menuX: rect.right, menuY: rect.bottom + 8 })
+      const pa = offsetIn(sel.anchorNode, sel.anchorOffset), pf = offsetIn(sel.focusNode, sel.focusOffset)
+      if (pa?.pageEl && pf?.pageEl && pa.pageEl === pf.pageEl) { // 同一页内的选区：补上语境
+        void textCtx(pa.pos, pf.pos, text, Number(pa.pageEl.dataset.page)).then(c => { if (!cancelled) cbRef.current.onContext?.(c) }).catch(() => { /* 无语境也可用 */ })
+      }
     }
     host.addEventListener('pointerup', onUp)
     // 占位阶段（totalRef 尚为 0）的滚动事件不上报：那时恢复位置触发的滚动会被误记成第 1 页；占位完成后会统一上报一次
@@ -395,7 +441,31 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, i
     const page = Number(ptr?.dataset.page || pageNo)
     const { start, end } = findOffsets(page, ptr?.dataset.text || text)
     const rect = sel.getRangeAt(0).getBoundingClientRect()
-    cbRef.current.onSelect({ text, anchor: { anchor_type: 'page', value: `pdf:page:${page}:${start}-${end}` }, menuX: rect.right, menuY: rect.bottom + 8, translated: true })
+    cbRef.current.onSelect({ text, anchor: { anchor_type: 'page', value: `pdf:page:${page}:${start}-${end}` }, menuX: rect.right, menuY: rect.bottom + 8, translated: true, ctx: ptrCtx(pane, ptr as HTMLElement | null, sel, text) })
+  }
+  // 译文中选中：所在段就是这条译文；邻段优先用已译内容，未译的给原文
+  const ptrCtx = (pane: HTMLElement, ptr: HTMLElement | null, sel: Selection, selText: string): SelectionContext => {
+    if (!ptr) return {}
+    try {
+      const full = ptr.textContent || ''
+      const r = sel.getRangeAt(0)
+      const offAt = (node: Node | null, o: number) => { try { const rr = document.createRange(); rr.selectNodeContents(ptr); rr.setEnd(node!, o); return Math.min(full.length, rr.toString().length) } catch { return full.length } }
+      const a = offAt(r.startContainer, r.startOffset), b = offAt(r.endContainer, r.endOffset)
+      const s = Math.min(a, b), e = Math.max(a, b)
+      const kind = classifySelection(selText, full)
+      const ctx: SelectionContext = { kind, sentence: capText(sentenceAround(full, s, e, 0, full.length), 600), paragraph: capText(cleanWs(full), 1500) }
+      if (kind === 'paragraph') {
+        const idx = [...pane.querySelectorAll('.ptr')].indexOf(ptr)
+        const nb = (q: PdfPara | undefined, keep: 'start' | 'end') => {
+          if (!q) return ''
+          const dst = trRef.current.cache[q.key]
+          return capText(dst && dst !== '__err__' ? dst : '（原文）' + cleanWs(q.text), 800, keep)
+        }
+        if (idx > 0) ctx.prevPara = nb(list[idx - 1], 'end')
+        if (idx >= 0 && idx < list.length - 1) ctx.nextPara = nb(list[idx + 1], 'start')
+      }
+      return ctx
+    } catch { return {} }
   }
   // 译文段右键：定位原文（滚到该段并闪烁）/ 重新翻译
   const onPtrContext = (e: MouseEvent<HTMLDivElement>, p: PdfPara) => {

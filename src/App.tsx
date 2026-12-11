@@ -439,6 +439,7 @@ export default function App() {
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext} />}
           {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
             initialRatio={pdfRatioById.current.get(opened.source.id) ?? 0}
+            onContext={ctx => setSel(s => s ? { ...s, ctx: { ...(s.ctx ?? {}), ...ctx } } : s)}
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext}
             onPageChange={(cur, total, ratio) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); if (typeof ratio === 'number' && ratio) pdfRatioById.current.set(src.id, ratio); updateSourceLocation(src.id, `page:${cur}`) } }}

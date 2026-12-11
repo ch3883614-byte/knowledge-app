@@ -67,6 +67,9 @@ async def drop_open(pg, name, wait_pdf=False):
 from harness import drop_file  # 拖放本地任意文件（base64 注入）
 
 
+import re
+
+
 async def main():
     proc = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], cwd=APP, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_server(proc)
@@ -583,6 +586,84 @@ async def main():
             await to_page(45, 1200); await to_page(3, 1200)
             results['pos_annotation_survives_far_scroll'] = n_hl > 0 and (await pg.eval_on_selector_all('.pdfPage[data-page="3"] .textLayer span.ks-hl', 'e=>e.length')) == n_hl
             await pg.set_viewport_size({'width': 1600, 'height': 900})
+            # ---- 提问语境：词 → 所在句；句子 → 所在段；段落 → 上下段（原文与译文都适用）；界面蓝框只显示一句话 ----
+            async def idle_panel():
+                for _ in range(400):
+                    if not await pg.is_visible('button:has-text("停止")'): return
+                    await pg.wait_for_timeout(100)
+            async def ctx_ask(): # 等上一条回答输出完再提问（输出中点"提问"会被忽略）
+                await pg.wait_for_timeout(300); await idle_panel()
+                await pg.evaluate('window.__lastChat = null'); await pg.click('.selmenu button[data-act="ask"]')
+                for _ in range(400):
+                    c = await pg.evaluate("((window.__lastChat||[])[1]||{}).content || ''")
+                    if c: break
+                    await pg.wait_for_timeout(50)
+                await pg.wait_for_timeout(900)
+                return c.split('【规则】')[0], await pg.eval_on_selector_all('.run .q', 'e=>e.map(x=>x.textContent)')
+            EPUB_SEL = """([pIdx, a, b]) => { const ps=[...document.querySelectorAll('p')]; const p=ps[pIdx]; const walker=document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let node, pos=0, sN, sO, eN, eO
+              while(node=walker.nextNode()){ const len=node.textContent.length; if(sN===undefined && pos+len>=a){ sN=node; sO=a-pos } if(eN===undefined && pos+len>=b){ eN=node; eO=b-pos; break } pos+=len }
+              const r=document.createRange(); r.setStart(sN,sO); r.setEnd(eN,eO); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); return r.toString() }"""
+            TR_SEL = """([idx, a, b]) => { const el = document.querySelectorAll('.ks-tr')[idx]; const node = el.firstChild; const r=document.createRange(); r.setStart(node, a); r.setEnd(node, b)
+              const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); return el.textContent.length }"""
+            await drop_file(pg, '/home/z/my-project/projects/knowledge-app/app/tests/fixtures/multi.epub', '语境测试.epub'); await pg.wait_for_timeout(2000)
+            await pg.select_option('#tocSelect', index=1); await pg.wait_for_timeout(1200)
+            fr = None
+            for _ in range(200):
+                for f in reversed(pg.frames):
+                    if f == pg.main_frame: continue
+                    try:
+                        if await f.evaluate("document.querySelectorAll('p').length") >= 6: fr = f; break
+                    except Exception: pass
+                if fr: break
+                await pg.wait_for_timeout(100)
+            ps = await fr.evaluate("[...document.querySelectorAll('p')].map(p => p.textContent)")
+            p2 = ps[2]; i = max(p2.find('规训'), 0); i = i if p2.find('规训') >= 0 else 8
+            await fr.evaluate(EPUB_SEL, [2, i, i + 2]); head, qs = await ctx_ask()
+            results['ctx_epub_word'] = '【本次类型】词' in head and '【所在句子】' in head and '【所在段落】' not in head
+            # "句子"要用一个有多句话的段落里的其中一句（整段只有一句时，选中整句就等于选中整段）
+            SJ = next(k for k, t in enumerate(ps) if t.count('。') >= 2 and len(t) > 80); pj = ps[SJ]
+            i2 = pj.find('。') + 2; sa = pj.rfind('。', 0, i2) + 1; sb = (pj.find('。', i2) + 1) or len(pj)
+            await fr.evaluate(EPUB_SEL, [SJ, sa, sb]); head, qs = await ctx_ask()
+            results['ctx_epub_sentence'] = '【本次类型】句子' in head and '【所在段落】' in head and '【上一段】' not in head
+            await fr.evaluate(EPUB_SEL, [2, 0, len(p2)]); head, qs = await ctx_ask()
+            prev = (re.search(r'【上一段】(.+)', head) or [None, ''])[1].strip(); nxt = (re.search(r'【下一段】(.+)', head) or [None, ''])[1].strip()
+            results['ctx_epub_paragraph'] = '【本次类型】段落' in head and bool(prev) and bool(nxt) and prev != nxt
+            results['ask_label_short'] = bool(qs) and qs[-1] == '解释此内容的核心意思' and '牵涉' not in ''.join(qs)
+            await idle_panel()
+            await fr.evaluate(EPUB_SEL, [SJ, sa, sb]); await pg.wait_for_timeout(300)
+            await pg.fill('#chatInput', '这句话的措辞有什么用意？'); await pg.keyboard.press('Enter')
+            for _ in range(200):
+                c = await pg.evaluate("((window.__lastChat||[])[1]||{}).content || ''")
+                if '措辞' in c: break
+                await pg.wait_for_timeout(50)
+            results['ctx_free_question'] = '【所在段落】' in c and '【问题】' in c
+            await idle_panel()
+            # 译文中选中：同样适用
+            await pg.click('#trToggle'); await pg.wait_for_timeout(6500)
+            for _ in range(100):
+                if await fr.evaluate("document.querySelectorAll('.ks-tr:not(.pending)').length") >= 3: break
+                await pg.wait_for_timeout(100)
+            await fr.evaluate(TR_SEL, [1, 3, 5]); head, qs = await ctx_ask()
+            results['ctx_epub_tr_word'] = '【本次类型】词' in head and '【所在句子】' in head and '译文' in (await pg.text_content('.selbox'))
+            n = await fr.evaluate("document.querySelectorAll('.ks-tr')[1].textContent.length")
+            await fr.evaluate(TR_SEL, [1, 0, n]); head, qs = await ctx_ask()
+            results['ctx_epub_tr_paragraph'] = '【本次类型】段落' in head and '【上一段】' in head and '【下一段】' in head
+            await idle_panel(); await pg.click('#trToggle'); await pg.wait_for_timeout(400)
+            # PDF：第 1 页选词；第 2 页整段（上一段取第 1 页末段，下一段取第 3 页首段）
+            PDF_SEL = """([page, a, b]) => { const spans=[...document.querySelectorAll('.pdf-host .textLayer[data-page="' + page + '"] span')]; let pos=0, sN, sO, eN, eO
+              for (const sp of spans){ const len=sp.textContent.length; if(sN===undefined && pos+len>=a){ sN=sp.firstChild; sO=a-pos } if(eN===undefined && pos+len>=b){ eN=sp.firstChild; eO=b-pos; break } pos+=len }
+              const r=document.createRange(); r.setStart(sN,sO); r.setEnd(eN,eO); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('.pdf-host').dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); return r.toString() }"""
+            await drop_open(pg, 'sample_multi.pdf', True); await pg.wait_for_timeout(500)
+            await pg.evaluate(PDF_SEL, [1, 2, 4]); head, qs = await ctx_ask()
+            results['ctx_pdf_word'] = '【本次类型】词' in head and '【所在句子】' in head
+            await to_page(2, 1200)
+            rs2 = await pg.evaluate("""async () => { const items = await window.__pdfTextItems(2); const ps = window.__itemsToParas(items, 'pdf:page:2').map(p => p.text); return window.__ctxUtil.paraRanges(window.__full(2), ps) }""") if await pg.evaluate('!!window.__full') else None
+            if rs2 is None:
+                rs2 = await pg.evaluate("""async () => { const items = await window.__pdfTextItems(2); const ps = window.__itemsToParas(items, 'pdf:page:2').map(p => p.text); const full = [...document.querySelectorAll('.pdf-host .textLayer[data-page="2"] span')].map(s=>s.textContent).join(''); return window.__ctxUtil.paraRanges(full, ps) }""")
+            lo2, hi2 = [r for r in rs2 if r][0]
+            await pg.evaluate(PDF_SEL, [2, lo2, hi2]); head, qs = await ctx_ask()
+            results['ctx_pdf_paragraph_crosspage'] = '【本次类型】段落' in head and '共三页' in head and '第二页' in head
+            await idle_panel()
             results['js_errors'] = [e for e in errors if 'favicon' not in e and 'createTreeWalker' not in e] # 后者是 foliate 关书时延迟滚动回调的无报错，已拦截
             await b.close()
     finally:

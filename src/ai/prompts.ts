@@ -1,20 +1,54 @@
 // 提示词预设（阶段 0 最小版本）。正式版中每个预设可由用户编辑（方案 3.8 节）。
 import type { ChatMessage } from './client'
+import type { SelectionContext, SelKind } from '../types'
 
 export interface PromptInput {
   selectedText: string
   chapterMemory?: string // 章节记忆（Markdown 摘要）；阶段 0 暂为空
-  contextExcerpt?: string // 前后若干段，设上限
   targetLanguage?: string
   sourceLanguage?: string // 识别出的源语言（提示用）
 }
+
+/** 「提问」按钮固定写入的问题：界面上只显示这一句，完整提示词不展示 */
+export const ASK_LABEL = '解释此内容的核心意思'
+const KIND_LABEL: Record<SelKind, string> = { word: '词', sentence: '句子', paragraph: '段落' }
+const ASK_RULES = `【规则】
+· 对词：依据【所在句子】解释这个词的释义——先确定它在这句话中的核心意思，再说明作者借它表达什么，不脱离句子泛谈词典义。全文 200 字以内（含通俗说明）。先自行评估这个词的专业性：专业性强（哲学术语、专门概念等）时，先给专业解释，紧接着用日常语言给一句通俗说明；属于常见词汇则直接解释，不必加通俗说明。
+· 对句子：依据【所在段落】解释这句话的意思——它在这段里说了什么、为什么这样说、与段内其他意思如何衔接。300 字以内。
+· 对段落：依据【上一段】与【下一段】解释这个段落的意思——它在上下文中承接什么、引出什么。400 字以内。`
+const ASK_REQUIRE = `【要求】
+· 直接给出解释。不要先评论选中的是词还是句子，不要写“是术语而非完整论述”“脱离上下文只能……”之类的说明。
+· 紧扣原文，不凭空发挥；确需延伸时标注 [AI 延伸]。
+· 直接成段作答，不用小标题；不要使用表格。`
 
 const SYSTEM_BASE = '你是一位人文社科领域的阅读助手，用中文回答，表述准确、克制，避免空话。' +
   '回答中引用原文时用「」标出；若依据的是 AI 自身的延伸而非文本，请明确标注"[AI 延伸]"。' +
   '格式要求：不要使用 Markdown 表格（界面无法渲染表格，会显示成一串竖线），并列或分类信息一律用分点列表或短段落表达。'
 
-export function askPrompt(input: PromptInput, question: string): ChatMessage[] {
-  const user = `【选中文本】\n「${input.selectedText}」\n\n【前后文（节选）】\n${input.contextExcerpt ?? '（无）'}\n\n【章节记忆】\n${input.chapterMemory ?? '（暂无）'}\n\n【问题】\n${question}`
+/** 是「提问」按钮触发的（固定问题）还是用户自己输入的问题 */
+export function isAutoAsk(question: string): boolean { const q = question.trim(); return !q || q === ASK_LABEL }
+
+/** 「提问」：按选中内容的类型（词 / 句子 / 段落）带上对应的语境——词给所在句，句子给所在段，段落给上下段 */
+export function askPrompt(input: PromptInput & SelectionContext, question: string): ChatMessage[] {
+  if (!isAutoAsk(question)) return freeAskPrompt(input, question)
+  const kind: SelKind = input.kind ?? 'sentence'
+  let ctx = ''
+  if (kind === 'word' && input.sentence) ctx = `\n【所在句子】「${input.sentence}」`
+  else if (kind === 'sentence' && input.paragraph) ctx = `\n【所在段落】${input.paragraph}`
+  else if (kind === 'paragraph') ctx = `${input.prevPara ? `\n【上一段】${input.prevPara}` : ''}${input.nextPara ? `\n【下一段】${input.nextPara}` : ''}`
+  const user = `【任务】解释我选中的内容。先看【本次类型】，只按对应的规则作答。\n\n【本次类型】${KIND_LABEL[kind]}\n\n【选中内容】「${input.selectedText}」${ctx}\n\n${ASK_RULES}\n\n${ASK_REQUIRE}`
+  return [{ role: 'system', content: SYSTEM_BASE }, { role: 'user', content: user }]
+}
+
+/** 用户自己输入的问题：同样带上已有的语境 */
+function freeAskPrompt(input: PromptInput & SelectionContext, question: string): ChatMessage[] {
+  const parts: string[] = []
+  if (input.sentence && input.selectedText.replace(/\s+/g, '').length <= 60) parts.push(`【所在句子】「${input.sentence}」`)
+  if (input.paragraph) parts.push(`【所在段落】${input.paragraph}`)
+  if (input.prevPara) parts.push(`【上一段】${input.prevPara}`)
+  if (input.nextPara) parts.push(`【下一段】${input.nextPara}`)
+  if (input.chapterMemory) parts.push(`【章节记忆】${input.chapterMemory}`)
+  const user = `【选中内容】\n「${input.selectedText}」${parts.length ? '\n\n' + parts.join('\n') : ''}\n\n【问题】\n${question}`
   return [{ role: 'system', content: SYSTEM_BASE }, { role: 'user', content: user }]
 }
 
