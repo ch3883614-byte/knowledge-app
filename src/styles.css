@@ -15,6 +15,13 @@ button{font-family:inherit;cursor:pointer}
 .side .item:hover{background:var(--bg2)}
 .side .item.on{background:#EEF3FB;color:var(--blue)}
 .side .item small{color:var(--sub);font-size:11px}
+.side .item.book > span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .item.book .del{visibility:hidden;flex:none;border:0;background:none;color:#9aa3af;font-size:15px;line-height:1;padding:0 2px;cursor:pointer}
+.side .item.book:hover .del,.side .item.book .del:focus-visible{visibility:visible}
+.side .item.book .del:hover{color:#c0392b}
+.side .item.book .delAsk{flex:none;display:inline-flex;gap:4px}
+.side .item.book .delAsk button{font-size:11px;padding:1px 6px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer}
+.side .item.book .delAsk .delYes{color:#b42318;border-color:#e7b4ae}
 .side .file{color:var(--blue);cursor:pointer}
 .side .muted{color:var(--sub);font-size:12px;padding:4px 8px}
 .side .foot{margin-top:18px;font-size:11px;color:var(--sub);line-height:1.6}

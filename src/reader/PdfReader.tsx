@@ -20,6 +20,7 @@ interface Props {
   initialRatio?: number // 页内相对位置（0~1）：重新挂载后也停在这一页的同一处
   onSelect: (sel: SelectionInfo) => void
   onContext?: (ctx: SelectionContext) => void // 正文选区的语境（所在句 / 所在段 / 上下段），文字段落就绪后补上
+  onSampleText?: (text: string) => void // 正文样本（首页、中间页、末页）：App 用来判断这本书是不是外文书
   onPageChange?: (current: number, total: number, inPageRatio?: number) => void
   onReady: (api: { getSelectionAnchor: () => SelectionInfo['anchor'] | null; applyAnnotations: (list: AnnotationRecord[]) => void; goLeft: () => void; goRight: () => void; goToPage: (n: number) => void; fitWidth?: () => number }) => void
   maxPages?: number
@@ -102,10 +103,10 @@ export function parsePdfAnchor(cfi: string) {
   return m ? { page: Number(m[1]), start: Number(m[2]), end: Number(m[3]) } : null
 }
 
-export default function PdfReader({ file, scale, annotations, initialPage = 1, initialRatio = 0, onSelect, onContext, onPageChange, onReady, maxPages = 2000, translation, translations, onNeedTranslation, onTrContext }: Props) {
+export default function PdfReader({ file, scale, annotations, initialPage = 1, initialRatio = 0, onSelect, onContext, onSampleText, onPageChange, onReady, maxPages = 2000, translation, translations, onNeedTranslation, onTrContext }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const cbRef = useRef({ onSelect, onReady, onPageChange, onContext })
-  cbRef.current = { onSelect, onReady, onPageChange, onContext }
+  const cbRef = useRef({ onSelect, onReady, onPageChange, onContext, onSampleText })
+  cbRef.current = { onSelect, onReady, onPageChange, onContext, onSampleText }
   const annRef = useRef(annotations)
   annRef.current = annotations
   const totalRef = useRef(0)
@@ -381,6 +382,15 @@ export default function PdfReader({ file, scale, annotations, initialPage = 1, i
       cbRef.current.onReady({ getSelectionAnchor, applyAnnotations, goLeft: prev, goRight: next, goToPage, fitWidth })
       ;(window as any).__itemsToParas = itemsToParas
       if (trRef.current.on) setTrTick(t => t + 1)
+      void (async () => { // 正文样本：首页、中间页、末页的文字，供 App 判断书的语言（回调在开始时就绑定，算完时书可能已经换了）
+        const report = cbRef.current.onSampleText
+        try {
+          const picks = [...new Set([1, 2, Math.round(n / 2), n])].filter(p => p >= 1 && p <= n)
+          const parts: string[] = []
+          for (const pn of picks) { const pg = await pdf.getPage(pn); const tc = await pg.getTextContent(); parts.push(tc.items.map((it: any) => it.str).join('').slice(0, 2500)) }
+          report?.(parts.join(' '))
+        } catch { /* 样本取不到不影响阅读 */ }
+      })()
     })().catch(err => console.error('打开 PDF 失败', err))
 
     const onUp = () => {

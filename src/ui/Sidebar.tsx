@@ -1,16 +1,19 @@
-// 左栏：议题 + 书架（点击书名可重新打开）+ 导入
+// 左栏：议题 + 书架（点击书名可重新打开；悬停可删除）+ 导入
+import { useState } from 'react'
 import type { Source } from '../types'
 
 interface Props {
   sources: Source[]
   currentId: string | null
+  onDelete: (id: string) => Promise<void> // 从书架删除（连同其标注）
   onOpenSource: (id: string) => void
   onPickFile: () => void
   topics: Array<{ id: string; name: string; level: number }>
   onOpenTopic: (id: string) => void
 }
 
-export default function Sidebar({ sources, currentId, onOpenSource, onPickFile, topics, onOpenTopic }: Props) {
+export default function Sidebar({ sources, currentId, onDelete, onOpenSource, onPickFile, topics, onOpenTopic }: Props) {
+  const [askDel, setAskDel] = useState<string | null>(null) // 正在确认删除的书
   return (
     <aside className="side">
       <h4>议题 <small className="ai">AI 自动归类</small></h4>
@@ -25,6 +28,12 @@ export default function Sidebar({ sources, currentId, onOpenSource, onPickFile, 
       {sources.map(s => (
         <div key={s.id} className={'item book' + (s.id === currentId ? ' on' : '')} data-source={s.id} onClick={() => onOpenSource(s.id)} title={s.file_path ? `点击打开\n${s.file_path}` : '点击打开'}>
           <span>{s.title}</span><small>{(s.format || s.type).toUpperCase()}</small>
+          {askDel === s.id
+            ? <span className="delAsk" data-del-ask onClick={e => e.stopPropagation()}>
+                <button className="delYes" onClick={() => { setAskDel(null); void onDelete(s.id) }}>删除</button>
+                <button className="delNo" onClick={() => setAskDel(null)}>取消</button>
+              </span>
+            : <button className="del" data-del={s.id} title="从书架删除" onClick={e => { e.stopPropagation(); setAskDel(s.id) }}>×</button>}
         </div>
       ))}
       <h4>导入</h4>

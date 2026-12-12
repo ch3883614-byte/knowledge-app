@@ -7,7 +7,7 @@ import Sidebar from './ui/Sidebar'
 import ReaderToolbar from './ui/ReaderToolbar'
 import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, deleteAnnotationRow, listSources, loadDbFromDisk,
   listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph,
-  listTopics, renameTopic, deleteTopic, classifiedItems, setTopicFor, type Topic, type ClassifiedItem } from './store/db'
+  deleteSourceCascade, listTopics, renameTopic, deleteTopic, classifiedItems, setTopicFor, type Topic, type ClassifiedItem } from './store/db'
 import { classifyPending } from './ai/classify'
 import { detectMode, aiConfig, streamChat } from './ai/client'
 import TopicPage from './ui/TopicPage'
@@ -15,7 +15,7 @@ import GlobalGraph from './graph/GlobalGraph'
 import SearchOverlay from './ui/SearchOverlay'
 import RecordsPage, { type RecordsKind } from './ui/RecordsPage'
 import { buildExport, getTranslations, saveTranslation, clearTranslations, logOp, type SearchHit } from './store/db'
-import { translateBatchPrompt, translationTargetFor } from './ai/prompts'
+import { translateBatchPrompt, translationTargetFor, translationLooksAbridged, looksForeign } from './ai/prompts'
 import Drawer, { loadSettings, THEMES, type Settings } from './ui/Drawer'
 import { pickBookFile, openBookByPath, openDroppedFile, isSupportedFile, type OpenedFile } from './store/files'
 import { toOpenableFile } from './convert/converters'
@@ -74,7 +74,27 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false)
   const [viewRecords, setViewRecords] = useState<RecordsKind | null>(null) // 非空时主区域显示记录页
   // 整页对照翻译：开关 / 目标语言 / 已缓存译文
-  const [trOn, setTrOn] = useState(localStorage.getItem('ks.tr.on') === '1')
+  // 开关默认值按书的语言定：外文书默认开、中文书默认关（打开时由阅读器报上正文样本来识别，结果记住）；用户手动拨过的以手动为准
+  const readMap = (k: string) => { try { return JSON.parse(localStorage.getItem(k) || '{}') as Record<string, any> } catch { return {} } }
+  const [trPref, setTrPref] = useState<Record<string, boolean>>(() => readMap('ks.tr.pref'))
+  const [bookLang, setBookLang] = useState<Record<string, 'zh' | 'foreign'>>(() => readMap('ks.tr.lang'))
+  const curTrId = opened?.source.id ?? ''
+  const trOn = !!curTrId && (trPref[curTrId] !== undefined ? trPref[curTrId] : bookLang[curTrId] === 'foreign')
+  const flipTrPref = () => {
+    if (!curTrId) return
+    if (!trOn && isPdfNow(openedRef.current) && !scaleBeforeFitRef.current) scaleBeforeFitRef.current = pdfScale
+    const n = { ...trPref, [curTrId]: !trOn }; setTrPref(n); localStorage.setItem('ks.tr.pref', JSON.stringify(n))
+  }
+  const langSeenRef = useRef<Record<string, number>>({}) // 识别时用到的样本长度（样本少时允许后面用更多正文再判一次）
+  const onSampleText = (sourceId: string, text: string) => {
+    ;(window as any).__samples?.push([sourceId.slice(0, 8), text.replace(/\s+/g, '').length]) // 测试用
+    const src = openedRef.current?.source; if (!src || src.id !== sourceId || !text || trPref[src.id] !== undefined) return // 只认当前这本书的样本（样本是异步算好的，可能书已经换了）
+    const len = text.replace(/\s+/g, '').length
+    if (bookLang[src.id] && (langSeenRef.current[src.id] ?? 0) >= 2000 || len <= (langSeenRef.current[src.id] ?? 0)) return
+    const foreign = looksForeign(text); if (!foreign && len < 300 && !bookLang[src.id]) return // 样本太短且看不出外文：等更多正文
+    langSeenRef.current[src.id] = len
+    const n: Record<string, 'zh' | 'foreign'> = { ...bookLang, [src.id]: foreign ? 'foreign' : 'zh' }; setBookLang(n); localStorage.setItem('ks.tr.lang', JSON.stringify(n))
+  }
   const [trTarget, setTrTarget] = useState<string>(localStorage.getItem('ks.translate.target') || 'auto')
   const [translations, setTranslations] = useState<Record<string, string>>({})
   const trInflight = useRef(new Set<string>())
@@ -92,41 +112,74 @@ export default function App() {
   const pendingGoTo = useRef<string | null>(null)
   const locById = useRef(new Map<string, string>())
   const openedRef = useRef<Opened | null>(null)
+  const sourcesRef = useRef<Source[]>([]); sourcesRef.current = sources
+  const isPdfNow = (o: Opened | null) => o?.source.type === 'pdf'
   openedRef.current = opened
   const saveLocTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const refresh = async () => setDbCounts(await counts())
   // v0.12.0 的译文因原文被截断而不完整：升级后清空一次，重新按需生成
-  useEffect(() => { if (localStorage.getItem('ks.tr.v') !== '2') { localStorage.setItem('ks.tr.v', '2'); clearTranslations().then(() => setTranslations({})).catch(() => {}) } }, [])
+  useEffect(() => { if (localStorage.getItem('ks.tr.v') !== '3') { localStorage.setItem('ks.tr.v', '3'); clearTranslations().then(() => setTranslations({})).catch(() => {}) } }, [])
   // 切换书时载入该书的已缓存译文
   useEffect(() => { const id = openedRef.current?.source.id; setTranslations({}); trInflight.current.clear(); if (id) getTranslations(id).then(setTranslations).catch(() => {}) }, [opened?.source.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 超长段落按句界切片（每片 ≤ ~1200 字），译完再拼回整段——原文不截断
+  const splitLong = (text: string): string[] => {
+    if (text.length <= 1500) return [text]
+    const parts: string[] = []; let cur = ''
+    for (const sn of text.match(/[^。！？!?\n]*[。！？!?\n]?/g) ?? [text]) { if (cur.length + sn.length > 1200 && cur) { parts.push(cur); cur = '' } cur += sn }
+    if (cur) parts.push(cur)
+    return parts.length ? parts : [text]
+  }
   const onNeedTranslation = async (items: Array<{ href: string; key: string; text: string }>, force = false) => {
     const src = openedRef.current?.source; if (!src) return
     const todo = items.filter(it => !trInflight.current.has(it.key) && (force || !translationsRef.current[it.key])); if (!todo.length) return
     todo.forEach(it => trInflight.current.add(it.key))
     if (force) { setTranslations(prev => { const n = { ...prev }; todo.forEach(it => { delete n[it.key] }); return n }) }
     const cfg = aiConfig(); const mode = detectMode()
-    // 按长度自适应分批：每批最多 4 段且合计不超过 ~5000 字符
-    const chunks: typeof todo[] = []; let cur: typeof todo = [], len = 0
-    for (const it of todo) { if (cur.length && (cur.length >= 4 || len + it.text.length > 5000)) { chunks.push(cur); cur = []; len = 0 } cur.push(it); len += it.text.length }
+    // 每段先切成片；分批：每批最多 3 片且合计不超过 ~3000 字符。批小一点，模型就不容易把长段落译成"前面一截 + ……"
+    const pieces = todo.flatMap((it, idx) => splitLong(it.text).map((text, k) => ({ idx, k, text })))
+    const chunks: typeof pieces[] = []; let cur: typeof pieces = [], len = 0
+    for (const pc of pieces) { if (cur.length && (cur.length >= 3 || len + pc.text.length > 3000)) { chunks.push(cur); cur = []; len = 0 } cur.push(pc); len += pc.text.length }
     if (cur.length) chunks.push(cur)
-    for (const chunk of chunks) {
-      const dir = translationTargetFor(chunk[0].text, trTarget as any)
-      const t0 = performance.now()
-      try {
-        const raw = await streamChat(translateBatchPrompt(chunk.map(c => c.text), dir.target, dir.source, force ? 'plain' : undefined), { mode, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: true, onDelta: () => {} })
-        const arr: string[] = parseTranslationBatch(raw, chunk.length)
-        chunk.forEach((c, j) => { saveTranslation(src.id, c.href, c.key, c.text, arr[j] || '__err__').catch(() => {}) })
-        setTranslations(prev => { const n = { ...prev }; chunk.forEach((c, j) => { n[c.key] = arr[j] || '__err__' }); return n })
-        await logOp('translate-page', cfg.model, mode, Math.round(performance.now() - t0))
-      } catch (e) {
-        setTranslations(prev => { const n = { ...prev }; chunk.forEach(c => { n[c.key] = '__err__' }); return n })
-      } finally { chunk.forEach(c => trInflight.current.delete(c.key)) }
+    const translated = new Map<string, string>() // `${段序号}:${片序号}` → 译文
+    const pieceCount = todo.map(it => splitLong(it.text).length)
+    const save = (idx: number) => {
+      const it = todo[idx]
+      if ([...Array(pieceCount[idx]).keys()].some(k => !translated.has(`${idx}:${k}`))) return // 这一段还有片段没译完
+      const dst = [...Array(pieceCount[idx]).keys()].map(k => translated.get(`${idx}:${k}`) ?? '').join('')
+      saveTranslation(src.id, it.href, it.key, it.text, dst || '__err__').catch(() => {})
+      setTranslations(prev => ({ ...prev, [it.key]: dst || '__err__' }))
     }
+    try {
+      for (const chunk of chunks) {
+        const dir = translationTargetFor(chunk[0].text, trTarget as any)
+        const t0 = performance.now()
+        const ask = async (texts: string[], note?: string) => parseTranslationBatch(await streamChat(translateBatchPrompt(texts, dir.target, dir.source, force ? 'plain' : undefined, note), { mode, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: cfg.model, json: true, onDelta: () => {} }), texts.length)
+        try {
+          const arr = await ask(chunk.map(c => c.text))
+          const fixed: string[] = []
+          for (let j = 0; j < chunk.length; j++) {
+            let dst = arr[j] ?? ''
+            if (dst && translationLooksAbridged(chunk[j].text, dst)) {
+              // 疑似被截断 / 省略：这一段单独重译一次并追加提醒，取更完整的那个
+              try {
+                const again = (await ask([chunk[j].text], '注意：这一段上次的译文不完整。请从头到尾译完整段，逐句翻译，不得省略、概括，不要以省略号结尾。'))[0] ?? ''
+                if (again && again.length > dst.length) dst = again
+              } catch { /* 保留第一次的结果 */ }
+            }
+            fixed.push(dst)
+          }
+          chunk.forEach((c, j) => { if (fixed[j]) translated.set(`${c.idx}:${c.k}`, fixed[j]) })
+          await logOp('translate-page', cfg.model, mode, Math.round(performance.now() - t0))
+        } catch (e) { chunk.forEach(c => translated.set(`${c.idx}:${c.k}`, '__err__')) }
+        ;[...new Set(chunk.map(c => c.idx))].forEach(save)
+      }
+    } finally { todo.forEach(it => trInflight.current.delete(it.key)) }
   }
   const trDoneCount = Object.values(translations).filter(v => v && v !== '__err__').length
   // 译文右键菜单：定位原文 / 重新翻译
   const [trMenu, setTrMenu] = useState<{ x: number; y: number; locate: () => void; retranslate: () => void } | null>(null)
+  const trMenuRef = useRef<typeof trMenu>(null); trMenuRef.current = trMenu
   const onTrContext = (info: { x: number; y: number; locate: () => void; retranslate: () => void }) => setTrMenu(info)
   useEffect(() => {
     const st = settings
@@ -205,10 +258,13 @@ export default function App() {
       const t = e.target as HTMLElement | null
       if (!t || typeof t.closest !== 'function') return
       if (t.closest('.selmenu')) return
-      if (trMenu && !t.closest('.trMenu')) setTrMenu(null)
+      if (trMenuRef.current && !t.closest('.trMenu')) setTrMenu(null) // 点菜单以外的任何地方都收起（早先这里读到的是过期的状态，导致点别处不消失）
       if (t.closest('.reader-host')) return // 在正文里按下：可能是重新选择，交给 pointerup 判断
       setMenuVisible(false)
     }
+    const closeAll = () => { setTrMenu(null); setMenuVisible(false) }
+    const onBlur = () => closeAll() // 点进正文 iframe 时父窗口失焦
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeAll() }
     const closeIfCollapsed = (e: PointerEvent) => {
       const t = e.target as HTMLElement
       if (!t.closest('.reader-host')) return
@@ -217,7 +273,9 @@ export default function App() {
     }
     document.addEventListener('pointerdown', close)
     document.addEventListener('pointerup', closeIfCollapsed)
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('pointerup', closeIfCollapsed) }
+    window.addEventListener('blur', onBlur)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('pointerup', closeIfCollapsed); window.removeEventListener('blur', onBlur); document.removeEventListener('keydown', onKey) }
   }, [])
 
   const openFile = async (file: File, type: SourceType, title: string, language: string, existing?: Source, path: string | null = null, format: string = type) => {
@@ -235,6 +293,18 @@ export default function App() {
     ;(window as any).__openSeq = ((window as any).__openSeq || 0) + 1 // 测试用：一次打开完成
   }
 
+  // 从书架删除：连同这本书的划线 / 笔记 / 收藏 / 问答 / 概念 / 译文，以及随之变空的议题；原文件不动
+  const deleteBook = async (id: string) => {
+    const s = sources.find(x => x.id === id)
+    await deleteSourceCascade(id)
+    filesById.current.delete(id); locById.current.delete(id)
+    for (const k of ['ks.tr.pref', 'ks.tr.lang']) { const m = readMap(k); if (m[id] !== undefined) { delete m[id]; localStorage.setItem(k, JSON.stringify(m)) } }
+    setTrPref(p => { const n = { ...p }; delete n[id]; return n }); setBookLang(m => { const n = { ...m }; delete n[id]; return n })
+    if (openedRef.current?.source.id === id) { openedRef.current = null; setOpened(null); setSel(null); setMenuVisible(false); setTranslations({}); trInflight.current.clear(); setInitialGraph(null) }
+    setSources(list => list.filter(x => x.id !== id))
+    setTopics(await listTopics()); refresh()
+    setNotice(s ? `已从书架删除《${s.title}》（原文件不受影响）` : '已删除')
+  }
   const onPickFile = async () => {
     const picked = await pickBookFile()
     if (!picked) return
@@ -253,7 +323,8 @@ export default function App() {
         if ('path' in it) { if (!isSupportedFile(it.path)) { skipped.push(it.path.split(/[\\/]/).pop() || it.path); continue }; o = await openBookByPath(it.path) }
         else o = await openDroppedFile(it.file)
         if (!o) { skipped.push('file' in it ? it.file.name : it.path); continue }
-        await openFile(o.file, o.format === 'pdf' ? 'pdf' : 'epub', o.title, 'zh', undefined, o.path, o.format)
+        const same = sourcesRef.current.find(x => x.title === o.title) // 同一本书再次拖入：打开已有条目，不再重复上架
+        await openFile(o.file, o.format === 'pdf' ? 'pdf' : 'epub', o.title, 'zh', same, o.path, o.format)
         openedOk++
       } catch (e: any) { skipped.push(('file' in it ? it.file.name : it.path) + '（' + (e.message || '读取失败') + '）') }
     }
@@ -381,6 +452,12 @@ export default function App() {
   const onDeleteFavorite = async (id: string) => { await deleteFavoriteRow(id); await reloadFavorites(); refresh() }
 
   const isPdf = opened?.source.type === 'pdf'
+  // PDF：对照翻译开着时自动缩放到栏宽，关掉时还原——无论开关是按语言自动打开的，还是手动拨的
+  useEffect(() => {
+    if (!isPdf) { if (scaleBeforeFitRef.current) { setPdfScale(scaleBeforeFitRef.current); scaleBeforeFitRef.current = 0 }; return }
+    if (trOn) { const t = setTimeout(() => { const s = apiRef.current?.fitWidth?.(); if (s) setPdfScale(s) }, 160); return () => clearTimeout(t) }
+    if (scaleBeforeFitRef.current) { setPdfScale(scaleBeforeFitRef.current); scaleBeforeFitRef.current = 0 }
+  }, [trOn, isPdf]) // eslint-disable-line react-hooks/exhaustive-deps
   const favOutlines: AnnotationRecord[] = favorites.filter(f => f.source_id === opened?.source.id).map(f => ({ id: f.id, source_id: f.source_id, cfi: f.cfi, style: 'outline', color: UNDERLINE_COLOR, text_excerpt: f.text_excerpt, note: '', created_at: f.created_at, updated_at: f.created_at }))
   const pdfAnns = annotations.filter(a => a.cfi.startsWith('pdf:'))
 
@@ -410,7 +487,7 @@ export default function App() {
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
-        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onOpenSource={openSourceById} onPickFile={onPickFile} topics={topics} onOpenTopic={openTopic} />}
+        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onDelete={deleteBook} onOpenSource={openSourceById} onPickFile={onPickFile} topics={topics} onOpenTopic={openTopic} />}
         {sideOpen && <Splitter side="left" onResize={x => setSideW(clamp(x, 150, 420))} />}
         <main className="reader" id="reader">
           {viewRecords ? (
@@ -431,19 +508,21 @@ export default function App() {
             onPdfScale={f => setPdfScale(s => clamp(s * f, 0.6, 3))}
             onFlow={f => { setFlow(f); apiRef.current?.setFlow(f) }}
             trOn={trOn} trTarget={trTarget} trStatus={trOn ? `已译 ${trDoneCount} 段` : ''}
-            onTrToggle={() => setTrOn(v => { const nv = !v; localStorage.setItem('ks.tr.on', nv ? '1' : '0'); if (isPdf) { if (nv) { scaleBeforeFitRef.current = pdfScale; setTimeout(() => { const s = apiRef.current?.fitWidth?.(); if (s) setPdfScale(s) }, 80) } else if (scaleBeforeFitRef.current) { setPdfScale(scaleBeforeFitRef.current); scaleBeforeFitRef.current = 0 } } return nv })}
+            onTrToggle={flipTrPref}
             onTrTarget={v => { setTrTarget(v); localStorage.setItem('ks.translate.target', v) }} />}
           {opened && !isPdf && <EpubReader key={opened.source.id} file={opened.file} annotations={[...annotations, ...favOutlines]} initialCfi={initialCfi} theme={THEMES.find(t => t.id === settings.theme) ?? THEMES[0]}
             onSelect={s => { (window as any).__lastSel = s; setSel(s); setMenuVisible(true); refresh() }}
             onRelocate={onRelocate} onAnnotationClick={cfi => { const a = annotations.find(x => x.cfi === cfi); if (a) onGoToAnnotation(a) }} onReady={onReady}
+            onSampleText={(t: string) => onSampleText(opened.source.id, t)} onDocPointer={() => { setTrMenu(null); setMenuVisible(false) }}
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext} />}
           {opened && isPdf && <PdfReader key={opened.source.id} file={opened.file} scale={pdfScale} annotations={pdfAnns} initialPage={/^page:\d+$/.test(locById.current.get(opened.source.id) || '') ? Number(locById.current.get(opened.source.id)!.slice(5)) : 1}
             initialRatio={pdfRatioById.current.get(opened.source.id) ?? 0}
+            onSampleText={(t: string) => onSampleText(opened.source.id, t)}
             onContext={ctx => setSel(s => s ? { ...s, ctx: { ...(s.ctx ?? {}), ...ctx } } : s)}
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext}
             onPageChange={(cur, total, ratio) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); if (typeof ratio === 'number' && ratio) pdfRatioById.current.set(src.id, ratio); updateSourceLocation(src.id, `page:${cur}`) } }}
-            onReady={api => { setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage, fitWidth: api.fitWidth } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
+            onReady={api => { if (trOn && !scaleBeforeFitRef.current) scaleBeforeFitRef.current = pdfScale; setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage, fitWidth: api.fitWidth } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
           </>)}
         </main>
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}

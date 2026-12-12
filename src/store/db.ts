@@ -24,40 +24,52 @@ function purgePreviewSamples() {
   try {
     const r = db.exec("SELECT id, title FROM sources WHERE (file_path IS NULL OR file_path = '') AND (title LIKE '%示例%' OR title LIKE '%验证%' OR title LIKE '%测试%' OR title LIKE 'sample%' OR title LIKE '拖放测试%')")
     const ids = (r[0]?.values ?? []).map((v: any[]) => String(v[0]))
-    if (ids.length) {
-      const q = ids.map(() => '?').join(',')
-      const anchorIds = (db.exec(`SELECT id FROM anchors WHERE source_id IN (${q})`, ids)[0]?.values ?? []).map((v: any[]) => String(v[0]))
-      const annIds = (db.exec(`SELECT id FROM annotations WHERE source_id IN (${q})`, ids)[0]?.values ?? []).map((v: any[]) => String(v[0]))
-      const favIds = (db.exec(`SELECT id FROM favorites WHERE source_id IN (${q})`, ids)[0]?.values ?? []).map((v: any[]) => String(v[0]))
-      const refs = [...ids, ...anchorIds, ...annIds, ...favIds]
-      if (anchorIds.length) {
-        const aq = anchorIds.map(() => '?').join(',')
-        db.run(`DELETE FROM topic_items WHERE ref_id IN (${aq})`, anchorIds)
-        db.run(`DELETE FROM qa WHERE anchor_id IN (${aq})`, anchorIds)
-        db.run(`DELETE FROM extractions WHERE anchor_id IN (${aq})`, anchorIds)
-        db.run(`DELETE FROM concepts WHERE anchor_id IN (${aq})`, anchorIds)
-        db.run(`DELETE FROM anchors WHERE id IN (${aq})`, anchorIds)
-      }
-      if (refs.length) db.run(`DELETE FROM topic_items WHERE ref_id IN (${refs.map(() => '?').join(',')})`, refs)
-      db.run(`DELETE FROM annotations WHERE source_id IN (${q})`, ids)
-      db.run(`DELETE FROM favorites WHERE source_id IN (${q})`, ids)
-      db.run(`DELETE FROM translations WHERE source_id IN (${q})`, ids)
-      db.run(`DELETE FROM concepts WHERE source_id IN (${q})`, ids)
-      db.run(`DELETE FROM sources WHERE id IN (${q})`, ids)
-      db.run('DELETE FROM ai_ops') // 预览期的 AI 调用统计一并清零
-      // 随之变空的议题（没有条目、也没有子议题）逐层删除
-      for (let i = 0; i < 10; i++) {
-        const empty = db.exec(`SELECT t.id FROM topics t WHERE NOT EXISTS (SELECT 1 FROM topic_items i WHERE i.topic_id = t.id) AND NOT EXISTS (SELECT 1 FROM topics c WHERE c.parent_id = t.id)`)[0]?.values ?? []
-        if (!empty.length) break
-        const eq = empty.map((v: any[]) => String(v[0]))
-        db.run(`UPDATE annotations SET topic_id=NULL WHERE topic_id IN (${eq.map(() => '?').join(',')})`, eq)
-        db.run(`UPDATE favorites SET topic_id=NULL WHERE topic_id IN (${eq.map(() => '?').join(',')})`, eq)
-        db.run(`DELETE FROM topics WHERE id IN (${eq.map(() => '?').join(',')})`, eq)
-      }
-      scheduleSave()
-    }
+    if (ids.length) { deleteSourcesCascade(ids); db.run('DELETE FROM ai_ops'); scheduleSave() } // 预览期的 AI 调用统计一并清零
   } catch (e) { console.warn('清理示例数据失败', e) }
   localStorage.setItem('ks.previewPurged', '1')
+}
+
+/** 删除若干本书：连同它们的划线 / 笔记 / 收藏 / 问答 / 概念 / 译文 / 议题条目，以及随之变空的议题。不碰原文件。 */
+function deleteSourcesCascade(ids: string[]) {
+  if (!ids.length) return
+  const q = ids.map(() => '?').join(',')
+  const col = (sql: string, params: string[]) => (db.exec(sql, params)[0]?.values ?? []).map((v: any[]) => String(v[0]))
+  const anchorIds = col(`SELECT id FROM anchors WHERE source_id IN (${q})`, ids)
+  const annIds = col(`SELECT id FROM annotations WHERE source_id IN (${q})`, ids)
+  const favIds = col(`SELECT id FROM favorites WHERE source_id IN (${q})`, ids)
+  const conceptIds = col(`SELECT id FROM concepts WHERE source_id IN (${q})`, ids)
+  const refs = [...ids, ...annIds, ...favIds, ...conceptIds]
+  if (refs.length) db.run(`DELETE FROM topic_items WHERE ref_id IN (${refs.map(() => '?').join(',')})`, refs)
+  if (anchorIds.length) {
+    const aq = anchorIds.map(() => '?').join(',')
+    const qaIds = col(`SELECT id FROM qa WHERE anchor_id IN (${aq})`, anchorIds)
+    if (qaIds.length) db.run(`DELETE FROM topic_items WHERE ref_id IN (${qaIds.map(() => '?').join(',')})`, qaIds)
+    db.run(`DELETE FROM qa WHERE anchor_id IN (${aq})`, anchorIds)
+    db.run(`DELETE FROM extractions WHERE anchor_id IN (${aq})`, anchorIds)
+    db.run(`DELETE FROM concepts WHERE anchor_id IN (${aq})`, anchorIds)
+    db.run(`DELETE FROM anchors WHERE id IN (${aq})`, anchorIds)
+  }
+  db.run(`DELETE FROM annotations WHERE source_id IN (${q})`, ids)
+  db.run(`DELETE FROM favorites WHERE source_id IN (${q})`, ids)
+  db.run(`DELETE FROM translations WHERE source_id IN (${q})`, ids)
+  db.run(`DELETE FROM concepts WHERE source_id IN (${q})`, ids)
+  db.run(`DELETE FROM sources WHERE id IN (${q})`, ids)
+  // 随之变空的议题（没有条目、也没有子议题）逐层删除
+  for (let i = 0; i < 10; i++) {
+    const empty = db.exec(`SELECT t.id FROM topics t WHERE NOT EXISTS (SELECT 1 FROM topic_items i WHERE i.topic_id = t.id) AND NOT EXISTS (SELECT 1 FROM topics c WHERE c.parent_id = t.id)`)[0]?.values ?? []
+    if (!empty.length) break
+    const eq = empty.map((v: any[]) => String(v[0]))
+    db.run(`UPDATE annotations SET topic_id=NULL WHERE topic_id IN (${eq.map(() => '?').join(',')})`, eq)
+    db.run(`UPDATE favorites SET topic_id=NULL WHERE topic_id IN (${eq.map(() => '?').join(',')})`, eq)
+    db.run(`DELETE FROM topics WHERE id IN (${eq.map(() => '?').join(',')})`, eq)
+  }
+}
+
+/** 用户主动从书架删除一本书 */
+export async function deleteSourceCascade(id: string) {
+  await getDb()
+  deleteSourcesCascade([id])
+  scheduleSave()
 }
 
 /** 旧版本数据库补列（已存在则忽略） */

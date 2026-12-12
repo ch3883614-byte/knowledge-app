@@ -42,6 +42,7 @@ export function detectMode(): AiMode {
 export async function streamChat(messages: ChatMessage[], opt: StreamOptions): Promise<string> {
   if (opt.signal?.aborted) throw new DOMException('aborted', 'AbortError')
   ;(window as any).__lastChat = messages // 测试用：最近一次发给模型的消息
+  { const log = ((window as any).__chatLog ??= [] as any[]); log.push(messages); if (log.length > 40) log.splice(0, log.length - 40) } // 测试用：最近若干次调用
   if (opt.mode === 'mock') return mockStream(messages, opt)
   if (window.__TAURI_INTERNALS__) return tauriStream(messages, opt)
   return directStream(messages, opt)
@@ -133,7 +134,8 @@ function mockAnswerFor(messages: ChatMessage[]): string {
   if (last.includes('只输出 JSON')) {
     if (last.includes('数组长度必须等于')) {
       const items = [...last.matchAll(/^\[(\d+)\] (.+)$/gm)].map(m => m[2])
-      return JSON.stringify({ t: items.map(x => '[译文] ' + x) })
+      const retry = last.includes('上次的译文不完整') // 模拟"译文被截断"：含"截断测试"的段落第一次只给前半截，应用追加提醒重译后才给全文
+      return JSON.stringify({ t: items.map(x => !retry && x.includes('截断测试') ? '[译文] 前半部分……' : '[译文] ' + x) })
     }
     const quoted = (last.match(/「(.+?)」/) || [])[1] ?? '选中文本'
     const center = last.includes('最核心的概念') ? '规训权力' : quoted

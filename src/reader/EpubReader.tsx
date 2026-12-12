@@ -22,6 +22,8 @@ interface Props {
   translations?: Record<string, string> // 已缓存译文：key → 译文
   onNeedTranslation?: (items: TrItem[], force?: boolean) => void
   onTrContext?: (info: { x: number; y: number; locate: () => void; retranslate: () => void }) => void // 译文行右键菜单
+  onSampleText?: (text: string) => void // 正文样本（累计几章）：App 用来判断这本书是不是外文书
+  onDocPointer?: () => void // 在正文里按下鼠标：App 借此收起译文右键菜单等浮层（iframe 里的点击到不了外层文档）
 }
 export interface TrItem { href: string; key: string; text: string }
 const trRef = { current: { on: false, target: '中文', cache: {} as Record<string, string>, need: undefined as undefined | ((items: TrItem[], force?: boolean) => void), refresh: () => {} } }
@@ -47,7 +49,7 @@ const cssFor = (size: number, theme = themeRef.current) => `
   .ks-tr.err { color: #B45309; }
 `
 
-export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme, translation, translations, onNeedTranslation, onTrContext }: Props) {
+export default function EpubReader({ file, annotations, initialCfi, onSelect, onRelocate, onAnnotationClick, onReady, theme, translation, translations, onNeedTranslation, onTrContext, onSampleText, onDocPointer }: Props) {
   const applyThemeRef = useRef<(t: ThemeSpec) => void>(() => {})
   useEffect(() => { themeRef.current = theme ?? { bg: '#FFFFFF' }; applyThemeRef.current(themeRef.current) }, [theme])
   // 对照翻译：开关 / 缓存变化时刷新所有已加载章节
@@ -58,8 +60,9 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     return () => clearTimeout(t)
   }, [translation?.on, translation?.target, translations, onNeedTranslation])
   const hostRef = useRef<HTMLDivElement>(null)
-  const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick, onTrContext })
-  cbRef.current = { onSelect, onRelocate, onAnnotationClick, onTrContext }
+  const cbRef = useRef({ onSelect, onRelocate, onAnnotationClick, onTrContext, onSampleText, onDocPointer })
+  cbRef.current = { onSelect, onRelocate, onAnnotationClick, onTrContext, onSampleText, onDocPointer }
+  const sampleRef = useRef<string[]>([]) // 已取过样本的章节正文
   const annRef = useRef(annotations)
   annRef.current = annotations
 
@@ -188,6 +191,14 @@ export default function EpubReader({ file, annotations, initialCfi, onSelect, on
     }
 
     const attachDoc = (doc: Document, index: number) => {
+      doc.addEventListener('pointerdown', () => cbRef.current.onDocPointer?.()) // 正文里按下鼠标 = 点了菜单以外的地方
+      doc.addEventListener('keydown', e => { if (e.key === 'Escape') cbRef.current.onDocPointer?.() }) // 焦点在正文里时按 Esc，同样收起外层菜单
+      const report = cbRef.current.onSampleText // 绑定这本书的回调（算完时书可能已经换了）
+      setTimeout(() => { // 章节排版稳定后取正文样本（最多 4 章，每章 4000 字），供 App 判断书的语言
+        const t = (doc.body?.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 4000)
+        if (t.length < 60 || sampleRef.current.includes(t) || sampleRef.current.length >= 4) return
+        sampleRef.current.push(t); report?.(sampleRef.current.join(' '))
+      }, 500)
       if (!doc || (doc as any).__ksHooked) return
       ;(doc as any).__ksHooked = true
       ;(doc as any).__ksIndex = index

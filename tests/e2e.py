@@ -664,6 +664,124 @@ async def main():
             await pg.evaluate(PDF_SEL, [2, lo2, hi2]); head, qs = await ctx_ask()
             results['ctx_pdf_paragraph_crosspage'] = '【本次类型】段落' in head and '共三页' in head and '第二页' in head
             await idle_panel()
+            await pg.evaluate('window.__samples = []')
+            # ---- 翻译开关按书的语言定默认值；手动拨过的以手动为准 ----
+            for k in ['ks.tr.pref', 'ks.tr.lang']: await pg.evaluate(f"localStorage.removeItem('{k}')")
+            await pg.reload(); await pg.wait_for_timeout(1500) # 手动偏好只在启动时读一次 localStorage：清掉后必须重载，内存里的旧偏好才会消失
+            await pg.evaluate('window.__samples = []')
+            async def ensure_open(frag, drop):
+                # 环境偶发拖放未生效：确认书架选中项切到这本书，没切到就再拖（最多三次）
+                for attempt in range(3):
+                    if attempt > 0: await drop(); await pg.wait_for_timeout(800)
+                    for _ in range(60):
+                        cur = await pg.evaluate("document.querySelector('.item.book.on span')?.textContent || ''")
+                        if frag in cur and await pg.is_visible('.rtoolbar'): return True
+                        await pg.wait_for_timeout(250)
+                return False
+            FX = '/home/z/my-project/projects/knowledge-app/app/tests/fixtures/'
+            results['lang_env_open_ok'] = await ensure_open('English Sample', lambda: drop_file(pg, FX + 'en.epub', 'English Sample.epub'))
+            async def tr_on(): return 'on' in (await pg.evaluate("document.getElementById('trToggle')?.className || ''")) # 没开书时工具条不存在，返回 False 而不是等超时
+            async def epub_frame(min_p=2):
+                for _ in range(250):
+                    for f in reversed(pg.frames):
+                        if f == pg.main_frame: continue
+                        try:
+                            if await f.evaluate("document.querySelectorAll('p').length") >= min_p: return f
+                        except Exception: pass
+                    await pg.wait_for_timeout(100)
+            fr_en = await epub_frame() if results['lang_env_open_ok'] else None
+
+            for _ in range(300):
+                if fr_en is None: break
+                if fr_en and await fr_en.evaluate("[...document.querySelectorAll('.ks-tr')].filter(x => x.textContent.startsWith('[译文]')).length") >= 2: break
+                await pg.wait_for_timeout(100)
+            results['lang_epub_en_on'] = await tr_on()
+            results['lang_epub_en_autotranslates'] = bool(fr_en) and await fr_en.evaluate("[...document.querySelectorAll('.ks-tr')].filter(x => x.textContent.startsWith('[译文]')).length") >= 2
+            results['lang_zh_opened'] = await ensure_open('中文书', lambda: drop_file(pg, FX + 'multi.epub', '中文书.epub')); await epub_frame(); await pg.wait_for_timeout(800)
+            results['lang_epub_zh_off'] = not await tr_on()
+            await pg.click('#trToggle'); await pg.wait_for_timeout(500)   # 手动打开中文书
+            results['lang_manual_on'] = await tr_on()
+            results['lang_en2_opened'] = await ensure_open('English Sample', lambda: drop_file(pg, FX + 'en.epub', 'English Sample.epub')); await epub_frame(); await pg.wait_for_timeout(600)
+            results['lang_en_still_on_after_zh_manual'] = await tr_on()
+            await pg.click('.item.book:has-text("中文书")'); await pg.wait_for_timeout(1800); await epub_frame(); await pg.wait_for_timeout(500)
+            results['lang_manual_pref_remembered'] = await tr_on()
+            await pg.click('#trToggle'); await pg.wait_for_timeout(500)    # 手动关掉中文书
+            results['lang_ja_opened'] = await ensure_open('日本語の見本', lambda: drop_file(pg, FX + 'ja.epub', '日本語の見本.epub')); await epub_frame(); await pg.wait_for_timeout(500)
+            results['lang_epub_ja_on'] = await tr_on()
+            results['lang_pdf_en_opened'] = await ensure_open('sample_en', lambda: drop_open(pg, 'sample_en.pdf', True))
+            results['lang_pdf_en_on'] = await tr_on()
+            results['lang_pdf_zh_opened'] = await ensure_open('sample_zh', lambda: drop_open(pg, 'sample_zh.pdf', True))   # 紧接着开：英文 PDF 的样本不许记到这本头上
+            results['lang_pdf_zh_off'] = not await tr_on()
+            results['lang_pdf_ja_opened'] = await ensure_open('vertical_jp', lambda: drop_open(pg, 'vertical_jp.pdf', True))
+            for _ in range(120):
+                if await tr_on(): break
+                await pg.wait_for_timeout(100)
+            results['lang_pdf_ja_on'] = await tr_on()
+            results['lang_dbg_samples'] = await pg.evaluate("window.__samples ?? null")
+            results['lang_dbg_map'] = await pg.evaluate("localStorage.getItem('ks.tr.lang')")
+            # ---- 译文右键菜单：点别处 / 失焦 / Esc 都应收起 ----
+            await drop_file(pg, FX + 'en.epub', 'English Sample.epub'); await pg.wait_for_timeout(1800)
+            fr = await epub_frame()
+            for _ in range(250):
+                if await fr.evaluate("document.querySelectorAll('.ks-tr').length") >= 2: break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(500)
+            async def open_ctx():
+                rect = await fr.evaluate("(() => { const r = document.querySelector('.ks-tr').getBoundingClientRect(); return [r.left, r.top, r.height] })()")
+                el = await fr.frame_element(); bb = await el.bounding_box()
+                await pg.mouse.click(bb['x'] + rect[0] + 12, bb['y'] + rect[1] + rect[2] / 2, button='right'); await pg.wait_for_timeout(350)
+                return bb
+            bb = await open_ctx(); results['ctx_menu_opens'] = await pg.is_visible('#trMenu')
+            await pg.mouse.click(bb['x'] + 320, bb['y'] + 560); await pg.wait_for_timeout(300)   # 点正文里别的地方（在 iframe 内，外层文档收不到）
+            results['ctx_menu_closes_click_in_text'] = not await pg.is_visible('#trMenu')
+            bb = await open_ctx(); await pg.mouse.click(1300, 500); await pg.wait_for_timeout(300)
+            results['ctx_menu_closes_click_panel'] = not await pg.is_visible('#trMenu')
+            bb = await open_ctx(); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
+            results['ctx_menu_closes_esc'] = not await pg.is_visible('#trMenu')
+            bb = await open_ctx(); await pg.click('#togPanel'); await pg.wait_for_timeout(300); await pg.click('#togPanel'); await pg.wait_for_timeout(300)
+            results['ctx_menu_closes_click_toolbar'] = not await pg.is_visible('#trMenu')
+            # ---- 译文完整性：长段落切片拼回、疑似截断的段落自动重译 ----
+            await drop_file(pg, FX + 'cut.epub', '截断测试书.epub'); await pg.wait_for_timeout(1800)
+            fr = await epub_frame()
+            if not await tr_on(): await pg.click('#trToggle')
+            for _ in range(400):
+                lines = await fr.evaluate("[...document.querySelectorAll('.ks-tr')].map(x=>x.textContent)")
+                if len(lines) >= 4 and all(x.startswith('[译文]') and '……' not in x for x in lines): break
+                await pg.wait_for_timeout(100)
+            results['tr_no_abridged_left'] = not any('……' in x for x in lines)   # 没有一段以省略号收尾
+            results['tr_complete_long_para'] = any(x.count('[译文]') >= 3 and len(x) > 3000 and x.endswith('这是整段的最后一句话，用来确认译文一直译到了结尾。') for x in lines)   # 超长段切片后拼回、译到结尾
+            results['tr_retry_fixes_abridged'] = any(x == '[译文] 截断测试段落：接替它的并不是更少的惩罚，而是一整套更安静的技术。' for x in lines)   # 第一次被"译…前半……"，重译后应为全文
+            results['tr_retry_note_sent'] = await pg.evaluate("(window.__chatLog||[]).some(ms => (ms[ms.length-1].content||'').includes('上次的译文不完整'))")
+            # ---- 同一本书重复拖入：打开已有条目，不重复上架 ----
+            before = await pg.eval_on_selector_all('.item.book span:first-child', 'e=>e.map(x=>x.textContent)')
+            await drop_file(pg, FX + 'multi.epub', '中文书.epub'); await pg.wait_for_timeout(1500)
+            after = await pg.eval_on_selector_all('.item.book span:first-child', 'e=>e.map(x=>x.textContent)')
+            results['drop_same_book_no_duplicate'] = before.count('中文书') >= 1 and after.count('中文书') == before.count('中文书') and len(after) == len(before)
+            # ---- 书架删除：取消不删；确认后连同数据一起清 ----
+            await pg.click('.item.book:has-text("截断测试书")'); await pg.wait_for_timeout(1800)   # 确保它正被打开，再删“当前打开的书”
+            for _ in range(200):
+                loaded = False
+                for f in pg.frames:
+                    if f == pg.main_frame: continue
+                    try: loaded = loaded or await f.evaluate("document.body.innerText.includes('截断测试段落')")
+                    except Exception: pass
+                if loaded: break
+                await pg.wait_for_timeout(100)
+            sid = await pg.evaluate("async () => (await window.__ksDb.listSources()).find(s => s.title === '截断测试书').id")
+            row = pg.locator('.item.book', has_text='截断测试书')
+            await row.hover(); await pg.wait_for_timeout(200); await row.locator('.del').click(); await pg.wait_for_timeout(200)
+            results['del_ask_shown'] = await pg.is_visible('[data-del-ask]')
+            await pg.click('.delAsk .delNo'); await pg.wait_for_timeout(200)
+            results['del_cancel_keeps'] = await row.count() == 1 and await pg.evaluate("async (id) => (await window.__ksDb.listSources()).some(s => s.id === id)", sid)
+            await row.hover(); await pg.wait_for_timeout(200); await row.locator('.del').click(); await pg.wait_for_timeout(200); await pg.click('.delAsk .delYes')
+            for _ in range(150):
+                if await row.count() == 0: break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(500)
+            results['del_removed_from_db'] = not await pg.evaluate("async (id) => (await window.__ksDb.listSources()).some(s => s.id === id)", sid)
+            results['del_closed_reader'] = not await pg.evaluate("!!document.querySelector('foliate-view')")
+            results['del_empty_state'] = await pg.is_visible('.empty')
+            results['del_notice'] = '已从书架删除' in (await pg.text_content('#notice') or '')
             results['js_errors'] = [e for e in errors if 'favicon' not in e and 'createTreeWalker' not in e] # 后者是 foliate 关书时延迟滚动回调的无报错，已拦截
             await b.close()
     finally:

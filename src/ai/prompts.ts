@@ -65,13 +65,39 @@ export function translatePrompt(input: PromptInput): ChatMessage[] {
 
 export type TranslatePref = 'auto' | '中文' | '英文'
 
-/** 整页对照翻译：一次翻译若干段（JSON 数组，顺序与段数必须一致）；style=plain 用于"重新翻译"：更易懂、拆短句 */
-export function translateBatchPrompt(items: string[], target: string, source?: string, style?: 'plain'): ChatMessage[] {
+/** 整页对照翻译：一次翻译若干段（JSON 数组，顺序与段数必须一致）；style=plain 用于"重新翻译"：更易懂、拆短句
+ *  完整性要求：模型（尤其是 JSON 模式）容易把长段落译成"前面一截 + ……"，这里明确禁止；note 用于对被截断的段落单独重译时的追加提醒 */
+export function translateBatchPrompt(items: string[], target: string, source?: string, style?: 'plain', note?: string): ChatMessage[] {
   const src = source ? `（原文是${source}）` : ''
-  const body = items.map((t, i) => `[${i + 1}] ${t.replace(/\s+/g, ' ').slice(0, 4000)}`).join('\n')
+  const body = items.map((t, i) => `[${i + 1}] ${t.replace(/\s+/g, ' ')}`).join('\n') // 不截断原文；超长段落在 App 里按句界切片后分批
   const plain = style === 'plain' ? '这次请特别注重易懂：用准确、自然的现代中文，避免长难句，把复杂的句子拆成较短的句子，术语保持准确并保持一致，降低阅读门槛，但不增删内容。' : ''
-  return [{ role: 'system', content: '你是严谨的学术翻译，保留术语的准确性，译文自然、克制，不增删内容。' + plain + '只输出 JSON，不要任何解释。' },
-    { role: 'user', content: `把下面 ${items.length} 段文本${src}翻译成${target}。只输出 JSON：{"t":["第 1 段译文","第 2 段译文"]}，数组长度必须等于 ${items.length}，顺序与原文一致；段落之间不要合并。\n\n${body}` }]
+  const full = '每一段都必须从头到尾完整翻译：不得省略后半部分，不得概括，不得用"……"或"..."截断，译文篇幅应与原文相当。'
+  return [{ role: 'system', content: '你是严谨的学术翻译，保留术语的准确性，译文自然、克制，不增删内容。' + plain + full + '只输出 JSON，不要任何解释。' },
+    { role: 'user', content: `把下面 ${items.length} 段文本${src}翻译成${target}。只输出 JSON：{"t":["第 1 段译文","第 2 段译文"]}，数组长度必须等于 ${items.length}，顺序与原文一致；段落之间不要合并。${note ?? ''}\n\n${body}` }]
+}
+
+/** 译文是否疑似被截断 / 省略：以省略号结尾（原文没有），或外文译成中文时字数少得离谱 */
+export function translationLooksAbridged(srcText: string, dst: string): boolean {
+  if (!dst || dst === '__err__') return false
+  const endsEllipsis = /(…|\.\.\.)\s*$/.test(dst) && !/(…|\.\.\.)\s*$/.test(srcText)
+  const s = srcText.replace(/\s+/g, ''), d = dst.replace(/\s+/g, '')
+  const han = (s.match(/[\u3400-\u9fff]/g) ?? []).length
+  if (han > s.length * 0.5) return endsEllipsis // 中文原文（译成外文时长度不可比，只看省略号）
+  return endsEllipsis || (s.length > 200 && d.length < s.length * 0.1)
+}
+
+/** 整本书是不是外文书（非中文）：日 / 韩 / 俄 文字（见到就算），或拉丁字母明显多于汉字 */
+export function looksForeign(text: string): boolean {
+  const t = text.replace(/\s+/g, '')
+  if (!t) return false
+  const han = (t.match(/[\u3400-\u9fff]/g) ?? []).length
+  const kana = (t.match(/[\u3040-\u30ff]/g) ?? []).length
+  const hangul = (t.match(/[\uac00-\ud7af]/g) ?? []).length
+  const cyrillic = (t.match(/[\u0400-\u04ff]/g) ?? []).length
+  if (kana + hangul + cyrillic > 8 && kana + hangul + cyrillic > han * 0.05) return true
+  const latin = (t.match(/[A-Za-z]/g) ?? []).length
+  if (han + kana + hangul + cyrillic + latin < 40) return false // 几乎没有文字（图册、封面等）
+  return latin > 60 && latin > han * 2
 }
 
 /** 识别文字系统：中文 / 日文 / 韩文 / 俄文 / 拉丁字母 / 其他 */
