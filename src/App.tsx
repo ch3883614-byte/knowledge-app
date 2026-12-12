@@ -60,7 +60,8 @@ export default function App() {
   const [classStatus, setClassStatus] = useState('')
   const [viewTopicId, setViewTopicId] = useState<string | null>(null) // 非空时主区域显示议题页
   const [notice, setNotice] = useState('')
-  const [relinkAsk, setRelinkAsk] = useState<{ id: string; title: string; why: string; cfi?: string | null } | null>(null) // 书的文件找不到：请用户重新指定文件
+  const [relinkAsk, setRelinkAsk] = useState<{ id: string; title: string; why: string; cfi?: string | null } | null>(null)
+  const openFailRef = useRef<'nosource' | 'nofile' | ''>('') // 打不开书的原因：书已不在书架 / 文件读不到 // 书的文件找不到：请用户重新指定文件
   const classifyingRef = useRef(false)
   const [activeAnno, setActiveAnno] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState<SelectionInfo | null>(null)
@@ -199,7 +200,7 @@ export default function App() {
     if (!sourceId) { setNotice('这条记录没有关联的原文位置'); return }
     const wasShown = !viewTopicId && !viewRecords
     const ok = await openSourceById(sourceId)
-    if (!ok) { attachCfi(cfi); setNotice('文件找不到，可在上方点“重新指定文件”'); return }
+    if (!ok) { attachCfi(cfi); setNotice(openFailRef.current === 'nosource' ? '这本书已不在书架里，这条记录定位不了' : '文件找不到，可在上方点“重新指定文件”'); return }
     if (cfi) jumpTo(cfi, sourceId, wasShown)
     setViewTopicId(null); setViewRecords(null)
   }
@@ -249,7 +250,7 @@ export default function App() {
   const locateClassified = async (it: ClassifiedItem) => {
     const wasShown = !viewTopicId && !viewRecords
     const ok = await openSourceById(it.source_id || '')
-    if (!ok) { attachCfi(it.cfi); setNotice('文件找不到，可在上方点“重新指定文件”'); return }
+    if (!ok) { attachCfi(it.cfi); setNotice(openFailRef.current === 'nosource' ? '这本书已不在书架里，这条内容定位不了' : '文件找不到，可在上方点“重新指定文件”'); return }
     if (it.cfi) jumpTo(it.cfi, it.source_id || '', wasShown)
     setViewTopicId(null); setDrawerOpen(false); setViewRecords(null)
   }
@@ -372,10 +373,10 @@ export default function App() {
   const openSourceById = async (id: string): Promise<boolean> => {
     if (openedRef.current?.source.id === id) return true
     const src = sources.find(s => s.id === id)
-    if (!src) return false
+    if (!src) { openFailRef.current = 'nosource'; return false }
     let file = filesById.current.get(id) ?? null
     if (!file && src.file_path) file = (await openBookByPath(src.file_path))?.file ?? null
-    if (!file) { setRelinkAsk({ id, title: src.title, why: src.file_path ? '文件读不到（可能被移动、改名或删除）' : '早期导入时没有记录文件位置' }); return false }
+    if (!file) { openFailRef.current = 'nofile'; setRelinkAsk({ id, title: src.title, why: src.file_path ? '文件读不到（可能被移动、改名或删除）' : '早期导入时没有记录文件位置' }); return false }
     await openFile(file, src.type, src.title, src.language ?? 'zh', src, src.file_path)
     return true
   }
@@ -472,7 +473,7 @@ export default function App() {
   const onGoToFavorite = async (f: FavoriteRecord) => {
     const wasShown = !viewTopicId && !viewRecords
     const ok = await openSourceById(f.source_id)
-    if (!ok) { attachCfi(f.cfi); setNotice('文件找不到，可在上方点“重新指定文件”'); return }
+    if (!ok) { attachCfi(f.cfi); setNotice(openFailRef.current === 'nosource' ? '这本书已不在书架里' : '文件找不到，可在上方点“重新指定文件”'); return }
     jumpTo(f.cfi, f.source_id, wasShown)
     setViewTopicId(null); setViewRecords(null)
   }
@@ -516,7 +517,7 @@ export default function App() {
         </nav>
       </header>
       <div className={gridCls} style={{ ['--side-w' as any]: `${sideW}px`, ['--panel-w' as any]: `${panelW}px` }}>
-        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onDelete={deleteBook} onOpenSource={openSourceById} onPickFile={onPickFile} topics={topics} onOpenTopic={openTopic} />}
+        {sideOpen && <Sidebar sources={sources} currentId={opened?.source.id ?? null} onDelete={deleteBook} onOpenSource={async id => { const ok = await openSourceById(id); if (!ok && openFailRef.current === 'nosource') setNotice('这本书已不在书架里') }} onPickFile={onPickFile} topics={topics} onOpenTopic={openTopic} />}
         {sideOpen && <Splitter side="left" onResize={x => setSideW(clamp(x, 150, 420))} />}
         <main className="reader" id="reader">
           {viewRecords ? (
