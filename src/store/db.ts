@@ -80,6 +80,11 @@ function migrate() {
   }
 }
 
+/** 重新指定这本书的文件位置（文件被移动 / 改名，或早期导入没记路径时） */
+export async function updateSourcePath(id: string, path: string) {
+  const d = await getDb()
+  d.run('UPDATE sources SET file_path=? WHERE id=?', [path, id]); scheduleSave()
+}
 export async function updateSourceLocation(id: string, cfi: string) {
   const d = await getDb()
   try { d.run('UPDATE sources SET last_cfi=? WHERE id=?', [cfi, id]); scheduleSave() } catch { /* 旧库未迁移 */ }

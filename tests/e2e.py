@@ -782,6 +782,89 @@ async def main():
             results['del_closed_reader'] = not await pg.evaluate("!!document.querySelector('foliate-view')")
             results['del_empty_state'] = await pg.is_visible('.empty')
             results['del_notice'] = '已从书架删除' in (await pg.text_content('#notice') or '')
+            # ---- 选中菜单：点正文别处 / 点面板 / 点工具条 / 按 Esc 都应收起，重新选中能再现 ----
+            SEL_JS = """([pidx, a, b]) => { const p=document.querySelectorAll('p')[pidx]; const w=document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let n, pos=0, sN, sO, eN, eO
+              while(n=w.nextNode()){ const L=n.textContent.length; if(sN===undefined && pos+L>=a){ sN=n; sO=a-pos } if(eN===undefined && pos+L>=b){ eN=n; eO=b-pos; break } pos+=L }
+              const r=document.createRange(); r.setStart(sN,sO); r.setEnd(eN,eO); const s=getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})) }"""
+            async def loc_label(): return await pg.evaluate("document.querySelector('.rtoolbar .loc')?.textContent || ''")
+            async def cur_book(): return await pg.evaluate("document.querySelector('.item.book.on span')?.textContent || ''")
+            async def goto_toc(k, want):
+                await pg.select_option('#tocSelect', index=k)
+                for _ in range(150):
+                    if want in await loc_label(): break
+                    await pg.wait_for_timeout(100)
+                await pg.wait_for_timeout(300)
+            APPD = '/home/z/my-project/projects/knowledge-app/app'
+            async def import_file(path, frag):   # 用“打开本地文件”导入（比模拟拖放稳定）
+                for _try in range(3):
+                    try:
+                        async with pg.expect_file_chooser() as fc: await pg.click('#importBtn')
+                        await (await fc.value).set_files(path); await pg.wait_for_timeout(900)
+                    except Exception: pass
+                    for _ in range(60):
+                        if frag in await cur_book() and await pg.is_visible('.rtoolbar'): return True
+                        await pg.wait_for_timeout(250)
+                return False
+            results['sel_env_opened'] = await import_file(FX + 'multi.epub', 'multi')
+            fr = await epub_frame()
+            async def sel(a, b):
+                if fr is None: return
+                await fr.evaluate(SEL_JS, [1, a, b]); await pg.wait_for_timeout(400)
+            async def menu(): return await pg.is_visible('.selmenu')
+            await sel(2, 20); results['selmenu_shown'] = await menu()
+            bb = await (await fr.frame_element()).bounding_box()
+            await pg.mouse.click(bb['x'] + 320, bb['y'] + 560); await pg.wait_for_timeout(300)   # 点正文里别的地方（在 iframe 内）
+            results['selmenu_closes_click_text'] = not await menu()
+            await sel(40, 70); await pg.mouse.click(1300, 500); await pg.wait_for_timeout(300)
+            results['selmenu_closes_click_panel'] = not await menu()
+            await sel(40, 70); await pg.click('#togPanel'); await pg.wait_for_timeout(300); await pg.click('#togPanel'); await pg.wait_for_timeout(300)
+            results['selmenu_closes_click_toolbar'] = not await menu()
+            await sel(40, 70); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
+            results['selmenu_closes_esc'] = not await menu()
+            await sel(40, 70); results['selmenu_reappears'] = await menu(); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
+            await import_file(APPD + '/public/samples/sample_multi.pdf', 'sample_multi')
+            await pg.evaluate(PDF_SEL, [1, 2, 6]); await pg.wait_for_timeout(400); results['selmenu_pdf_shown'] = await menu()
+            host = await pg.query_selector('.pdf-host'); hb = await host.bounding_box()
+            await pg.mouse.click(hb['x'] + hb['width'] / 2, hb['y'] + hb['height'] - 6); await pg.wait_for_timeout(300)   # 点 PDF 页面下方空白
+            results['selmenu_pdf_closes'] = not await menu()
+            # ---- 议题里点条目：回到阅读视图，并跳到原文位置 ----
+            MULTI_ROW = '.item.book:has-text("multiEPUB")'
+            for _try in range(4):
+                await pg.click(MULTI_ROW); await pg.wait_for_timeout(900)
+                if (await cur_book()).startswith('multi'): break
+            await goto_toc(3, '第三章'); fr = await epub_frame(); await sel(5, 30)
+            await pg.click('.selmenu button[data-act="highlight"]'); await pg.wait_for_timeout(700)
+            for _ in range(200):
+                if await pg.eval_on_selector_all('.item.topic', 'e=>e.length') >= 1: break
+                await pg.wait_for_timeout(200)
+            await goto_toc(1, '第一章')
+            for _try in range(4):
+                await pg.click('.item.book:has-text("sample_multi")'); await pg.wait_for_timeout(700)
+                if 'sample_multi' in await cur_book(): break
+            await pg.click('.item.topic'); await pg.wait_for_timeout(700); await pg.click('.titem >> nth=0'); await pg.wait_for_timeout(3500)
+            results['topic_loc_back_to_reader'] = not await pg.is_visible('.titem')
+            results['topic_loc_switched_book'] = (await cur_book()).startswith('multi')
+            results['topic_loc_jumped'] = '第三章' in await loc_label()
+            results['topic_loc_no_error'] = 'epubcfi' not in ' '.join(errors)   # 不再对已卸载的阅读器接口发起跳转
+            # ---- 文件读不到时：提示“重新指定文件”，选一次文件就接回原书（划线与议题保留）----
+            sid = await pg.evaluate("async () => (await window.__ksDb.listSources()).find(s => s.title === 'multi').id")
+            await pg.evaluate("id => window.__forgetFile(id)", sid)   # 模拟：这本书的文件不在内存缓存里（重启后的状态）
+            for _try in range(4):
+                await pg.click('.item.book:has-text("sample_multi")'); await pg.wait_for_timeout(700)
+                if 'sample_multi' in await cur_book(): break
+            await pg.click('.item.topic'); await pg.wait_for_timeout(700); await pg.click('.titem >> nth=0'); await pg.wait_for_timeout(1500)
+            results['relink_ask_shown'] = await pg.is_visible('#relinkAsk')
+            results['relink_ask_text'] = '重新指定文件' in (await pg.text_content('#relinkAsk') or '') and '《multi》' in (await pg.text_content('#relinkAsk') or '')
+            async with pg.expect_file_chooser() as fc:
+                await pg.click('#relinkPick')
+            await (await fc.value).set_files(FX + 'multi.epub')
+            for _ in range(200):
+                if '已重新连接' in (await pg.evaluate("document.querySelector('#notice')?.textContent||''")): break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(2500)
+            results['relink_reconnected'] = '已重新连接' in (await pg.evaluate("document.querySelector('#notice')?.textContent||''")) and not await pg.is_visible('#relinkAsk') and not await pg.is_visible('.titem')
+            results['relink_jumped'] = '第三章' in await loc_label()
+            results['relink_keeps_annotations'] = (await pg.evaluate("async (id) => (await window.__ksDb.listTopics()).length", sid)) >= 1
             results['js_errors'] = [e for e in errors if 'favicon' not in e and 'createTreeWalker' not in e] # 后者是 foliate 关书时延迟滚动回调的无报错，已拦截
             await b.close()
     finally:

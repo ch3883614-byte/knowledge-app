@@ -7,7 +7,7 @@ import Sidebar from './ui/Sidebar'
 import ReaderToolbar from './ui/ReaderToolbar'
 import { addSource, counts, listQA, getDb, listAnnotations, addAnnotationRow, deleteAnnotationRow, listSources, loadDbFromDisk,
   listFavorites, addFavorite, deleteFavoriteRow, updateAnnotationNote, updateSourceLocation, getSourceLocation, latestConceptGraph,
-  deleteSourceCascade, listTopics, renameTopic, deleteTopic, classifiedItems, setTopicFor, type Topic, type ClassifiedItem } from './store/db'
+  deleteSourceCascade, updateSourcePath, listTopics, renameTopic, deleteTopic, classifiedItems, setTopicFor, type Topic, type ClassifiedItem } from './store/db'
 import { classifyPending } from './ai/classify'
 import { detectMode, aiConfig, streamChat } from './ai/client'
 import TopicPage from './ui/TopicPage'
@@ -60,6 +60,7 @@ export default function App() {
   const [classStatus, setClassStatus] = useState('')
   const [viewTopicId, setViewTopicId] = useState<string | null>(null) // 非空时主区域显示议题页
   const [notice, setNotice] = useState('')
+  const [relinkAsk, setRelinkAsk] = useState<{ id: string; title: string; why: string; cfi?: string | null } | null>(null) // 书的文件找不到：请用户重新指定文件
   const classifyingRef = useRef(false)
   const [activeAnno, setActiveAnno] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState<SelectionInfo | null>(null)
@@ -108,10 +109,12 @@ export default function App() {
   const apiRef = useRef<ReaderApi | null>(null)
   const [readerApi, setReaderApi] = useState<ReaderApi | null>(null)
   const [pdfApi, setPdfApi] = useState<{ applyAnnotations: (l: AnnotationRecord[]) => void; goToPage?: (n: number) => void } | null>(null)
+  const pdfApiRef = useRef<typeof pdfApi>(null) // 同步可取：阅读器刚挂载的那次 onReady 里要用
   const filesById = useRef(new Map<string, File>())
   const pendingGoTo = useRef<string | null>(null)
   const locById = useRef(new Map<string, string>())
   const openedRef = useRef<Opened | null>(null)
+  ;(window as any).__forgetFile = (id: string) => filesById.current.delete(id) // 测试用：模拟重启后文件不在内存缓存里
   const sourcesRef = useRef<Source[]>([]); sourcesRef.current = sources
   const isPdfNow = (o: Opened | null) => o?.source.type === 'pdf'
   openedRef.current = opened
@@ -194,9 +197,10 @@ export default function App() {
   // 定位到某本书的某个位置（搜索 / 记录页共用）
   const locateSourceCfi = async (sourceId: string | null, cfi: string | null) => {
     if (!sourceId) { setNotice('这条记录没有关联的原文位置'); return }
+    const wasShown = !viewTopicId && !viewRecords
     const ok = await openSourceById(sourceId)
-    if (!ok) { setNotice('找不到这本书的文件，请重新导入'); return }
-    if (cfi) { if (apiRef.current && openedRef.current?.source.id === sourceId) { pendingGoTo.current = cfi; onReady(apiRef.current) } else pendingGoTo.current = cfi }
+    if (!ok) { attachCfi(cfi); setNotice('文件找不到，可在上方点“重新指定文件”'); return }
+    if (cfi) jumpTo(cfi, sourceId, wasShown)
     setViewTopicId(null); setViewRecords(null)
   }
   const onSearchPick = (h: SearchHit) => {
@@ -234,10 +238,20 @@ export default function App() {
     finally { classifyingRef.current = false; setTimeout(() => setClassStatus(''), 1500) }
   }
   useEffect(() => { if (!settings.autoClassify) return; const t = setTimeout(runClassification, 1500); return () => clearTimeout(t) }, [annotations, favorites, settings.autoClassify]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 定位成功后回到阅读视图；阅读器若已挂载（例如从抽屉里定位）立即跳，否则等它重新挂载后自动跳（pendingGoTo）。
+  // 早先这里拿的是已卸载阅读器的旧接口去跳，所以从议题页 / 记录页定位会失败
+  // 定位失败时把要跳的位置挂到“重新指定文件”的提示上，重连成功后直接跳过去
+  const attachCfi = (cfi: string | null | undefined) => setRelinkAsk(a => a && cfi ? { ...a, cfi } : a)
+  const jumpTo = (cfi: string, sourceId: string, readerShown: boolean) => {
+    pendingGoTo.current = cfi
+    if (readerShown && openedRef.current?.source.id === sourceId && apiRef.current) onReady(apiRef.current)
+  }
   const locateClassified = async (it: ClassifiedItem) => {
+    const wasShown = !viewTopicId && !viewRecords
     const ok = await openSourceById(it.source_id || '')
-    if (!ok) { setNotice('找不到这本书的文件，请重新导入'); return }
-    if (apiRef.current && it.cfi) { if (openedRef.current?.source.id === it.source_id) { pendingGoTo.current = it.cfi; onReady(apiRef.current) } else pendingGoTo.current = it.cfi }
+    if (!ok) { attachCfi(it.cfi); setNotice('文件找不到，可在上方点“重新指定文件”'); return }
+    if (it.cfi) jumpTo(it.cfi, it.source_id || '', wasShown)
+    setViewTopicId(null); setDrawerOpen(false); setViewRecords(null)
   }
   const openTopic = (id: string) => setViewTopicId(id)
 
@@ -361,9 +375,22 @@ export default function App() {
     if (!src) return false
     let file = filesById.current.get(id) ?? null
     if (!file && src.file_path) file = (await openBookByPath(src.file_path))?.file ?? null
-    if (!file) return false
+    if (!file) { setRelinkAsk({ id, title: src.title, why: src.file_path ? '文件读不到（可能被移动、改名或删除）' : '早期导入时没有记录文件位置' }); return false }
     await openFile(file, src.type, src.title, src.language ?? 'zh', src, src.file_path)
     return true
+  }
+  // 文件找不到时的补救：请用户重新指定文件，接回原来的那本书（划线 / 笔记 / 议题都保留）
+  const relinkBook = async () => {
+    const ask = relinkAsk; if (!ask) return
+    const o = await pickBookFile()
+    if (!o) { setRelinkAsk(null); return }
+    const src = sources.find(x => x.id === ask.id); if (!src) { setRelinkAsk(null); return }
+    if (o.path) { await updateSourcePath(ask.id, o.path); setSources(list => list.map(x => x.id === ask.id ? { ...x, file_path: o.path } : x)) }
+    if (ask.cfi) pendingGoTo.current = ask.cfi // 重连后跳到用户刚才点的那条内容
+    setRelinkAsk(null)
+    await openFile(o.file, src.type, src.title, src.language ?? 'zh', src, o.path ?? src.file_path, o.format ?? src.format)
+    setViewRecords(null); setViewTopicId(null); setDrawerOpen(false)
+    setNotice(`已重新连接《${src.title}》`)
   }
 
   // 记住阅读位置：滚动/翻页时更新，稍后写入数据库
@@ -384,7 +411,7 @@ export default function App() {
       // PDF 条目定位：跳到对应页并短暂高亮该页
       pendingGoTo.current = null
       const n = Number(target.split(':')[2]) || 1
-      pdfApi?.goToPage?.(n)
+      pdfApiRef.current?.goToPage?.(n)
       return
     }
     if (target) {
@@ -443,10 +470,11 @@ export default function App() {
   }
 
   const onGoToFavorite = async (f: FavoriteRecord) => {
+    const wasShown = !viewTopicId && !viewRecords
     const ok = await openSourceById(f.source_id)
-    if (!ok) { alert('找不到这本书的文件（可能是文件被移动或删除）。请重新从左侧导入。'); return }
-    if (openedRef.current?.source.id === f.source_id && apiRef.current) { pendingGoTo.current = f.cfi; onReady(apiRef.current) }
-    else pendingGoTo.current = f.cfi
+    if (!ok) { attachCfi(f.cfi); setNotice('文件找不到，可在上方点“重新指定文件”'); return }
+    jumpTo(f.cfi, f.source_id, wasShown)
+    setViewTopicId(null); setViewRecords(null)
   }
 
   const onDeleteFavorite = async (id: string) => { await deleteFavoriteRow(id); await reloadFavorites(); refresh() }
@@ -475,6 +503,7 @@ export default function App() {
         <button className="tog" id="togSide" title="显示 / 隐藏书架" onClick={() => setSideOpen(v => !v)}>{sideOpen ? '⇤ 隐藏书架' : '⇥ 书架'}</button>
         <button className="tog" id="togPanel" title="显示 / 隐藏 AI 面板" onClick={() => setPanelOpen(v => !v)}>{panelOpen ? '隐藏面板 ⇥' : '面板 ⇤'}</button>
         {notice && <span className="notice" id="notice">{notice}</span>}
+        {relinkAsk && <span className="notice relink" id="relinkAsk">《{relinkAsk.title}》的文件找不到：{relinkAsk.why}。<button className="tiny" id="relinkPick" onClick={relinkBook}>重新指定文件</button><button className="tiny" id="relinkCancel" onClick={() => setRelinkAsk(null)}>取消</button></span>}
         <nav className="stats">
           {([
             ['sources', '来源', () => setSideOpen(true)], ['qa', '问答', () => { setViewTopicId(null); setViewRecords('qa') }], ['extractions', '抽取', () => { setViewTopicId(null); setViewRecords('extractions') }],
@@ -522,7 +551,7 @@ export default function App() {
             onSelect={s => { setSel(s); setMenuVisible(true); refresh() }}
             translation={{ on: trOn, target: trTarget === 'auto' ? '中文' : trTarget }} translations={translations} onNeedTranslation={onNeedTranslation} onTrContext={onTrContext}
             onPageChange={(cur, total, ratio) => { setLoc({ cfi: `page:${cur}`, fraction: total ? cur / total : 0, label: String(cur), total }); const src = openedRef.current?.source; if (src && total) { locById.current.set(src.id, `page:${cur}`); if (typeof ratio === 'number' && ratio) pdfRatioById.current.set(src.id, ratio); updateSourceLocation(src.id, `page:${cur}`) } }}
-            onReady={api => { if (trOn && !scaleBeforeFitRef.current) scaleBeforeFitRef.current = pdfScale; setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage, fitWidth: api.fitWidth } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
+            onReady={api => { if (trOn && !scaleBeforeFitRef.current) scaleBeforeFitRef.current = pdfScale; pdfApiRef.current = api; setPdfApi(api); const merged = { ...(apiRef.current ?? ({} as ReaderApi)), goLeft: api.goLeft, goRight: api.goRight, goToPage: api.goToPage, fitWidth: api.fitWidth } as ReaderApi; apiRef.current = merged; setReaderApi(merged) }} />}
           </>)}
         </main>
         {panelOpen && <Splitter side="right" onResize={x => setPanelW(clamp(window.innerWidth - x, 280, 760))} />}
